@@ -79,10 +79,12 @@ def main():
     # The first query with start nodes loads (or compiles) G-reasoner's CUDA kernel: keep that out of the
     # latency. A query without entities does not run the GNN, so warm up with a real question.
     retriever.retrieve(covered[0]["question"], top_k=1)
+    # a graph without Value nodes (E8's OpenIE graph) has no "attribute" type
+    types = [t for t in ("document", "entity", "attribute") if t in retriever.graph.nodes_by_type]
     rows = []
     for q in covered:
         t0 = time.perf_counter()
-        res = retriever.retrieve(q["question"], top_k=max(a.ks), target_types=["document", "entity", "attribute"])
+        res = retriever.retrieve(q["question"], top_k=max(a.ks), target_types=types)
         ms = (time.perf_counter() - t0) * 1000
         ranked = [it["id"] for it in res["document"]]
         if a.start_nodes and q["question"] not in match_ms:
@@ -117,8 +119,8 @@ def main():
                 "recall": metrics.recall_at_k(ranked, q["gold_chunk_ids"], k),
                 "retrieve_ms": ms, "rerank_ms": 0.0, "start_nodes": start, "matching_ms": ner_ms,
                 "total_ms": ms + (ner_ms if a.start_nodes else 0.0),
-                "top_entities": [it["id"] for it in res["entity"][:5]],
-                "top_attributes": [it["id"] for it in res["attribute"][:5]],
+                "top_entities": [it["id"] for it in res.get("entity", [])[:5]],
+                "top_attributes": [it["id"] for it in res.get("attribute", [])[:5]],
             })
         r5 = next(r for r in rows[-len(a.ks):] if r["k"] == min(a.ks))
         print(f"  {q['qid']} [{q.get('type')}] hit@{min(a.ks)}={r5['hit']} recall={r5['recall']:.2f}  start={start}")

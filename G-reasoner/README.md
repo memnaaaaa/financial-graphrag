@@ -11,13 +11,13 @@ knowledge graph (`data/graph/fin10k_v1`). It covers the retriever experiments:
 All of these are scored on golden set v2 (`vector_rag_baseline/data/questions_v2.jsonl`, 39 questions)
 with the vector baseline's metrics.
 
-**Status (Nov 26, 2026):** E2, E3, E4 and E7 are done. Table by question type:
+**Status (Dec 1, 2026):** E2, E3, E4, E7 and E8 are done. Table by question type:
 [results/e1_e4_by_type.md](results/e1_e4_by_type.md). In the answer step ([answer_step](../answer_step/README.md)),
 vector RAG + fine-tuned G-reasoner is the best system at 77% correct (vector RAG alone 69%).
 Still open: E6 failure tagging (with Mohini) and E9 (`fin10k_v0` vs `fin10k_v1`).
 
 - **Answer step:** [Per-question files](#per-question-files-for-the-answer-step)
-- **Report:** [Headline result](#headline-result-golden-set-v2-fin10k_v1), [hop analysis](#hop-analysis-e7)
+- **Report:** [Headline result](#headline-result-golden-set-v2-fin10k_v1), [hop analysis](#hop-analysis-e7), [own graph](#g-reasoners-own-graph-e8)
 - **Running the code:** [Setup](#setup-and-how-to-run-it) (Colab, T4)
 
 ## Headline result (golden set v2, `fin10k_v1`)
@@ -93,6 +93,55 @@ Findings:
 
 Caveat for the write-up: J&J, FY2025 and Revenue are also start nodes, and each is 1 hop from every gold chunk. So the figure gives two distances: hops from Genmab, which is the chain, and hops from the nearest start node, which is the shortcut.
 
+## G-reasoner's own graph (E8)
+
+RQ2 asks whether it matters how the graph is built. E8 lets G-reasoner's library (gfmrag) build its own graph from
+the same 1,855 chunks with its standard OpenIE pipeline, and runs the same model, questions and metrics on it.
+Notebook: `g_reasoner_e8_own_graph.ipynb`. Results: `results/e8_own_graph/`.
+
+**How the graph is built** (gfmrag's `KGConstructor`, none of our graph is used):
+1. `e8_openie.py`: for every chunk, gfmrag's NER prompt (named entities) and its OpenIE prompt (triples), unchanged.
+   gfmrag only accepts OpenAI models, so the script sends the prompts to Gemini 3.5 Flash-Lite and writes gfmrag's
+   own cache format. 3,710 calls, 0 failed, $2.36.
+2. `e8_build_graph.py`: gfmrag lower-cases the names, makes entity nodes and triple edges, adds "equivalent" edges
+   between names with embedding similarity >= 0.8, and links each entity to the chunks it was found in. The chunks
+   are the document nodes, so the golden `gold_chunk_ids` still apply.
+3. `e8_start_nodes.py`: start nodes the gfmrag way: Gemini with gfmrag's query NER prompt, then each mention linked
+   to its most similar entity node. Our rule-based matcher only knows `fin10k_v1`'s names.
+
+gfmrag has no step that splits documents (it takes pre-split passages), so the chunks are the passages for both
+graphs. Differences from gfmrag's defaults: Gemini instead of GPT-4o-mini; bge-large-en-v1.5 instead of ColBERTv2
+for the "equivalent" edges (a gfmrag config option); no title line before each passage (the title would be the
+chunk id; every chunk already starts with a header naming company, year and section). Gemini 3.5+ ignores
+`temperature`, so a rerun of step 1 can give slightly different triples; the saved `openie_results.jsonl` is what
+the graph was built from.
+
+**The graph** (`graph_stats.json`): 5,763 nodes (1,855 chunks, 3,908 entities, no Value nodes), 58,507 edges, of
+which 6,907 are extracted triples, 29,849 "equivalent" and 21,751 `is_mentioned_in`. It has 2,431 relation names
+(`has subsidiary`, `jurisdiction`, `contains`, ...) against 19 in `fin10k_v1`. The biggest hubs come from the chunk
+header line: `form 10 k` is linked to 1,075 chunks, `johnson johnson` to 870.
+
+**Results** (golden set v2, 39 questions):
+
+| Graph | Model | Hit@5 | AllFacts@5 | R@5 | Hit@10 | AllFacts@10 | R@10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ours, `fin10k_v1` | zero-shot (E2) | 0.15 | 0.08 | 0.06 | 0.28 | 0.13 | 0.12 |
+| own, `fin10k_gr` | zero-shot | 0.36 | 0.15 | 0.19 | 0.36 | 0.21 | 0.23 |
+| ours, `fin10k_v1` | fine-tuned (E3) | **0.59** | **0.44** | **0.45** | **0.69** | **0.49** | **0.55** |
+| own, `fin10k_gr` | fine-tuned on ours, run on own | 0.44 | 0.18 | 0.24 | 0.51 | 0.26 | 0.30 |
+
+- **The pretrained model does better on its own kind of graph** (Hit@5 0.36 vs 0.15 zero-shot): it was pretrained on
+  OpenIE graphs like this one.
+- **Our graph with fine-tuning is best** (0.59): how the graph is built matters, and the structured graph wins once
+  the model is adapted to it. The fine-tuned model partly carries over to the other graph (0.44).
+- **The two graphs fail on opposite questions.** Own graph, AllFacts@5: single fact 0.00 and cross-company 0.00
+  (there are no Value nodes, and table numbers become loose entities like `2025`); our fine-tuned graph gets 1.00 on
+  both. On descriptive relations it is the other way: own graph 0.42 (zero-shot and fine-tuned), ours 0.33. Facts
+  written in prose (patents, lawsuits, partners) are what OpenIE captures and our graph misses.
+- Start nodes look right (e.g. v2_q10 links to `johnson johnson` and `genmab a s`), so entity linking is not the
+  main cause. `matching_ms` in the summaries includes the script's pause between Gemini calls (10 per minute), not
+  only Gemini's time.
+
 ## Per-question files (for the answer step)
 
 Use the rows with `"k": 10`. Each file has 39 questions × k = 5 and 10.
@@ -141,6 +190,10 @@ This is the same format as the vector baseline, so `answer_step/retrievals.py` r
 | `plot_hop_case.py`                                      | anywhere (matplotlib) | E7 figure (zero-shot vs fine-tuned heatmap) and the same numbers as a markdown table                                                                                                       |
 | `compare_by_type.py`                                    | anywhere (stdlib)     | E1–E4 table by question type (Hit, AllFacts, P, R at k=5, 10); stops if the systems cover different questions                                                                                        |
 | `rescore_facts.py` | anywhere (stdlib) | Recomputes AllFacts of a finished run from its saved retrievals after `fact_chunks` changed; checks P, R and Hit still match |
+| `g_reasoner_e8_own_graph.ipynb` | Colab (T4) | E8: builds G-reasoner's own graph from the chunks and evaluates it |
+| `e8_openie.py` | anywhere (stdlib, Gemini API) | E8 step 1: gfmrag's NER and OpenIE prompts on every chunk with Gemini; resumable, parallel (`--workers`), records billed tokens |
+| `e8_build_graph.py` | Colab | E8 step 2: gfmrag's `KGConstructor` builds `fin10k_gr` from the OpenIE results; writes `graph_stats.json` |
+| `e8_start_nodes.py` | Colab (Gemini API) | E8 step 3: start nodes with gfmrag's query NER (Gemini) and embedding linking, in `evaluate.py --start-nodes` format |
 | `gemini_ner.py`, `g_reasoner_gemini_ner_ablation.ipynb` | local / Colab         | Oct ablation: Gemini picks the start nodes instead of the rules (`fin10k_v0`)                                                                                                              |
 | `requirements-colab.txt`                                | Colab                 | Pinned gfmrag version for the Python 3.12 venv                                                                                                                                             |
 
@@ -156,6 +209,7 @@ This is the same format as the vector baseline, so `answer_step/retrievals.py` r
 | `ppr_fin10k_v1/`       | E4: per-question, summary, by type (with the zero-shot rows for comparison)                                      |
 | `hop_case/`            | E7: per-model JSON and the figure                                                                                |
 | `e1_e4_by_type.md`     | E1–E4 comparison table for the poster                                                                            |
+| `e8_own_graph/`        | E8: `eval_zero_shot/`, `eval_finetuned/`, `start_nodes.jsonl`, `graph_stats.json`, `openie_results.jsonl` (Gemini's extractions) |
 | `*_fin10k_v0/`         | October runs on `fin10k_v0` (zero-shot, diagnose, probe, Gemini ablation)                                        |
 
 
@@ -239,7 +293,7 @@ python3 entity_index.py ../data/graph/fin10k_v1/processed/stage1 "What were Appl
 
 
 
-### Running on another graph version (E8, E9)
+### Running on another graph version (E9)
 
 Every script takes the graph name:
 

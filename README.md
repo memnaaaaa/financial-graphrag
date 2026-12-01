@@ -25,7 +25,7 @@ split into 1,855 text chunks, and a golden set of 39 hand-checked questions.
 | Graph `fin10k_v0` | `data/graph/` | Done: rule-based, 3,622 nodes; every number tied to its filing, section, chunk and XBRL tag | Mohini |
 | Graph `fin10k_v1` | `data/graph/` | Done: `fin10k_v0` + 382 LLM-extracted relation edges (3,841 nodes); hand check: 18 of 30 LLM edges correct, about 71% weighted (errors mostly from lawsuit text) | Mohini |
 | Vector-RAG baseline, golden set v2 | `vector_rag_baseline/` | Done on golden set v2 | Mahua |
-| G-reasoner | `G-reasoner/` | Done on golden set v2: zero-shot (E2), fine-tuned (E3), Personalized PageRank (E4), hop analysis (E7); per-question files for the answer step in `G-reasoner/results/` | Rida |
+| G-reasoner | `G-reasoner/` | Done on golden set v2: zero-shot (E2), fine-tuned (E3), Personalized PageRank (E4), hop analysis (E7), G-reasoner on its own OpenIE graph (E8, Dec 1); per-question files for the answer step in `G-reasoner/results/` | Rida |
 | Answer step with citations, trace view | `answer_step/` | Done (Nov 26): all systems answered and scored; vector + fine-tuned G-reasoner hybrid best at 77% correct (vector RAG 69%, graph alone 51%) | Mohini |
 | Poster demo ("Follow the Number") | `demo/` | Done (Nov 26): interactive page with the showcase questions, subgraphs, citation traces and the hop analysis; live at https://memnaaaaa.github.io/financial-graphrag/demo/ | Mohini |
 | Report | `report/` | Preliminary report done (Oct 21); poster Dec 2, final report Dec 7 | All |

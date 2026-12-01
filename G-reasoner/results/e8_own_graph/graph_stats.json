@@ -1,0 +1,163 @@
+{
+ "data_name": "fin10k_gr",
+ "built_from": "/content/drive/MyDrive/fin_greasoner_cache/e8/openie_results.jsonl",
+ "el_model": "BAAI/bge-large-en-v1.5",
+ "threshold": 0.8,
+ "nodes": 5763,
+ "nodes_by_type": {
+  "document": 1855,
+  "entity": 3908
+ },
+ "edges": 58507,
+ "relations": 2431,
+ "equivalent_edges": 29849,
+ "is_mentioned_in_edges": 21751,
+ "openie_edges": 6907,
+ "documents_with_no_entity": 0,
+ "mean_entities_per_linked_document": 11.73,
+ "chunks_with_unusable_answer": 0,
+ "top_relations": [
+  [
+   "equivalent",
+   29849
+  ],
+  [
+   "is_mentioned_in",
+   21751
+  ],
+  [
+   "has subsidiary",
+   539
+  ],
+  [
+   "jurisdiction",
+   366
+  ],
+  [
+   "contains",
+   132
+  ],
+  [
+   "includes",
+   116
+  ],
+  [
+   "has sales in",
+   95
+  ],
+  [
+   "is part of",
+   93
+  ],
+  [
+   "operates in",
+   88
+  ],
+  [
+   "is",
+   64
+  ],
+  [
+   "signed on",
+   47
+  ],
+  [
+   "announced",
+   39
+  ],
+  [
+   "has value in",
+   33
+  ],
+  [
+   "associated with",
+   32
+  ],
+  [
+   "has jurisdiction",
+   32
+  ],
+  [
+   "ended on",
+   31
+  ],
+  [
+   "holds position",
+   29
+  ],
+  [
+   "dated as of",
+   28
+  ],
+  [
+   "belongs to",
+   28
+  ],
+  [
+   "incorporated by reference to",
+   28
+  ]
+ ],
+ "top_hub_entities_by_documents": [
+  [
+   "form 10 k",
+   1075
+  ],
+  [
+   "johnson   johnson",
+   870
+  ],
+  [
+   "jnj",
+   760
+  ],
+  [
+   "microsoft corporation",
+   590
+  ],
+  [
+   "2025",
+   581
+  ],
+  [
+   "fy2025",
+   574
+  ],
+  [
+   "2024",
+   567
+  ],
+  [
+   "msft",
+   550
+  ],
+  [
+   "fy2024",
+   442
+  ],
+  [
+   "december 29  2024",
+   417
+  ],
+  [
+   "apple inc",
+   392
+  ],
+  [
+   "december 28  2025",
+   361
+  ],
+  [
+   "aapl",
+   352
+  ],
+  [
+   "june 30  2025",
+   292
+  ],
+  [
+   "june 30  2026",
+   290
+  ]
+ ]
+}

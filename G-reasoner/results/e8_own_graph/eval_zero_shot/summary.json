@@ -1,0 +1,30 @@
+[
+  {
+    "config": "g-reasoner-owngraph",
+    "k": 5,
+    "n": 39,
+    "P@5": 0.08205128205128205,
+    "R@5": 0.18956043956043958,
+    "Hit@5": 0.358974358974359,
+    "AllFacts@5": 0.15384615384615385,
+    "all_facts_from_fact_chunks": 39,
+    "retrieval_ms": 313.9228380512647,
+    "matching_ms": 5830.295889717933,
+    "total_ms": 6144.218727769198,
+    "skipped_qids": []
+  },
+  {
+    "config": "g-reasoner-owngraph",
+    "k": 10,
+    "n": 39,
+    "P@10": 0.04871794871794872,
+    "R@10": 0.22802197802197802,
+    "Hit@10": 0.358974358974359,
+    "AllFacts@10": 0.20512820512820512,
+    "all_facts_from_fact_chunks": 39,
+    "retrieval_ms": 313.9228380512647,
+    "matching_ms": 5830.295889717933,
+    "total_ms": 6144.218727769198,
+    "skipped_qids": []
+  }
+]

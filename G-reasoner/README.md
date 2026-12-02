@@ -11,13 +11,13 @@ knowledge graph (`data/graph/fin10k_v1`). It covers the retriever experiments:
 All of these are scored on golden set v2 (`vector_rag_baseline/data/questions_v2.jsonl`, 39 questions)
 with the vector baseline's metrics.
 
-**Status (Dec 1, 2026):** E2, E3, E4, E7 and E8 are done. Table by question type:
+**Status (Dec 1, 2026):** E2, E3, E4, E7, E8 and E9 are done. Table by question type:
 [results/e1_e4_by_type.md](results/e1_e4_by_type.md). In the answer step ([answer_step](../answer_step/README.md)),
 vector RAG + fine-tuned G-reasoner is the best system at 77% correct (vector RAG alone 69%).
-Still open: E6 failure tagging (with Mohini) and E9 (`fin10k_v0` vs `fin10k_v1`).
+Still open: E6 failure tagging (with Mohini).
 
 - **Answer step:** [Per-question files](#per-question-files-for-the-answer-step)
-- **Report:** [Headline result](#headline-result-golden-set-v2-fin10k_v1), [hop analysis](#hop-analysis-e7), [own graph](#g-reasoners-own-graph-e8)
+- **Report:** [Headline result](#headline-result-golden-set-v2-fin10k_v1), [hop analysis](#hop-analysis-e7), [own graph](#g-reasoners-own-graph-e8), [LLM relations](#with-and-without-the-llm-relations-e9)
 - **Running the code:** [Setup](#setup-and-how-to-run-it) (Colab, T4)
 
 ## Headline result (golden set v2, `fin10k_v1`)
@@ -142,6 +142,39 @@ header line: `form 10 k` is linked to 1,075 chunks, `johnson johnson` to 870.
   main cause. `matching_ms` in the summaries includes the script's pause between Gemini calls (10 per minute), not
   only Gemini's time.
 
+## With and without the LLM relations (E9)
+
+The other half of RQ2: does `fin10k_v1` (rules + 382 LLM relation edges and 219 new nodes) beat `fin10k_v0` (rules
+only: XBRL Values, Exhibit 21, chunks)? Same model, rule-based start nodes, 39 questions and metrics; only the graph
+differs. PageRank ran locally (`ppr.py --graph fin10k_v0`); G-reasoner on Colab (`g_reasoner_e9_v0_vs_v1.ipynb`).
+Results: `results/ppr_fin10k_v0/` and `results/e9_fin10k_v0/`.
+
+| System | Graph | Hit@5 | AllFacts@5 | R@5 | Hit@10 | AllFacts@10 | R@10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| G-reasoner zero-shot | v0 | 0.13 | 0.08 | 0.04 | 0.18 | 0.08 | 0.05 |
+| G-reasoner zero-shot | v1 (E2) | 0.15 | 0.08 | 0.06 | 0.28 | 0.13 | 0.12 |
+| G-reasoner fine-tuned* | v0 | 0.49 | 0.33 | 0.35 | 0.54 | 0.36 | 0.42 |
+| G-reasoner fine-tuned | v1 (E3) | **0.59** | **0.44** | **0.45** | 0.69 | **0.49** | **0.55** |
+| Personalized PageRank | v0 | 0.56 | 0.28 | 0.28 | 0.56 | 0.31 | 0.38 |
+| Personalized PageRank | v1 (E4) | **0.69** | 0.36 | 0.38 | **0.72** | 0.44 | 0.52 |
+
+\* trained on `fin10k_v1` and run on `fin10k_v0` without retraining, so part of its drop is the change of graph
+it was not trained on. The zero-shot and PageRank rows are the clean comparison.
+
+- **The LLM relations help every system.** Hit@10: zero-shot 0.18 -> 0.28, fine-tuned 0.54 -> 0.69, PageRank
+  0.56 -> 0.72. Fine-tuned gains 6 questions at Hit@10 and loses none; PageRank gains 7 and loses 1 (v2_q28).
+- **The gain is on relation questions.** Descriptive relations, Hit@5: PageRank 0.17 -> 0.42, fine-tuned 0.08 ->
+  0.33; AllFacts@5 0.08 -> 0.33 for both. Single-fact questions do not change (1.00 on both graphs for fine-tuned
+  and PageRank): both graphs share the XBRL Values.
+- **Why:** with v1 the matcher finds start nodes that do not exist in v0 on 13 questions (`Genmab A/S`, `OpenAI`,
+  `Azure`, `Beats`, `Nuance Healthcare`, `App Store`, ...). In v0 the walk starts only from the company, a hub; in v1
+  from the thing the question names.
+- **The one loss, v2_q28 (Shockwave, PageRank):** v1 adds a separate `Shockwave` node next to `Shockwave Medical,
+  Inc.`, which spreads the walk; the LLM edge check noted that bare names of acquired businesses stay unmerged.
+- With E8: how the graph is built matters. The relations extracted from prose are what lift the structured graph on
+  relation questions, and the structured part (Values) is what the OpenIE graph lacks for single-fact and
+  cross-company questions.
+
 ## Per-question files (for the answer step)
 
 Use the rows with `"k": 10`. Each file has 39 questions × k = 5 and 10.
@@ -193,6 +226,7 @@ This is the same format as the vector baseline, so `answer_step/retrievals.py` r
 | `g_reasoner_e8_own_graph.ipynb` | Colab (T4) | E8: builds G-reasoner's own graph from the chunks and evaluates it |
 | `e8_openie.py` | anywhere (stdlib, Gemini API) | E8 step 1: gfmrag's NER and OpenIE prompts on every chunk with Gemini; resumable, parallel (`--workers`), records billed tokens |
 | `e8_build_graph.py` | Colab | E8 step 2: gfmrag's `KGConstructor` builds `fin10k_gr` from the OpenIE results; writes `graph_stats.json` |
+| `g_reasoner_e9_v0_vs_v1.ipynb` | Colab (T4) | E9: G-reasoner zero-shot (and the fine-tuned model) on `fin10k_v0`, compared with v1 |
 | `e8_start_nodes.py` | Colab (Gemini API) | E8 step 3: start nodes with gfmrag's query NER (Gemini) and embedding linking, in `evaluate.py --start-nodes` format |
 | `gemini_ner.py`, `g_reasoner_gemini_ner_ablation.ipynb` | local / Colab         | Oct ablation: Gemini picks the start nodes instead of the rules (`fin10k_v0`)                                                                                                              |
 | `requirements-colab.txt`                                | Colab                 | Pinned gfmrag version for the Python 3.12 venv                                                                                                                                             |
@@ -209,8 +243,10 @@ This is the same format as the vector baseline, so `answer_step/retrievals.py` r
 | `ppr_fin10k_v1/`       | E4: per-question, summary, by type (with the zero-shot rows for comparison)                                      |
 | `hop_case/`            | E7: per-model JSON and the figure                                                                                |
 | `e1_e4_by_type.md`     | E1–E4 comparison table for the poster                                                                            |
+| `ppr_fin10k_v0/`       | E9: PageRank on the rule-only graph |
+| `e9_fin10k_v0/`        | E9: G-reasoner zero-shot and fine-tuned on `fin10k_v0` (golden v2) |
 | `e8_own_graph/`        | E8: `eval_zero_shot/`, `eval_finetuned/`, `start_nodes.jsonl`, `graph_stats.json`, `openie_results.jsonl` (Gemini's extractions) |
-| `*_fin10k_v0/`         | October runs on `fin10k_v0` (zero-shot, diagnose, probe, Gemini ablation)                                        |
+| `{zero_shot,diagnose,probe,gemini_ner,ner_ablation}_fin10k_v0/` | October runs on the old `fin10k_v0` and 11 golden questions (not comparable with golden v2) |
 
 
 
@@ -301,7 +337,7 @@ Every script takes the graph name:
 - `--data-name <name>` for `index_graph.py`, `query.py`, `evaluate.py`, `diagnose.py` and `hop_case.py`
 - `--graph <name>` for `ppr.py` and `make_synthetic_questions.py`
 
-`prepare_data.py` deletes the cached embeddings when the graph changed. For E9, run `python3 ppr.py --graph fin10k_v0 --out results/ppr_fin10k_v0` locally. The G-reasoner part needs the notebook with `fin10k_v0`.
+`prepare_data.py` deletes the cached embeddings when the graph changed. E9 used `python3 ppr.py --graph fin10k_v0 --out results/ppr_fin10k_v0` locally and `g_reasoner_e9_v0_vs_v1.ipynb` for G-reasoner.
 
 ### Troubleshooting
 

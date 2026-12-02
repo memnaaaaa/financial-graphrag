@@ -1,0 +1,36 @@
+[
+  {
+    "config": "ppr",
+    "k": 5,
+    "n": 39,
+    "P@5": 0.18461538461538465,
+    "R@5": 0.27551892551892554,
+    "Hit@5": 0.5641025641025641,
+    "AllFacts@5": 0.28205128205128205,
+    "all_facts_from_fact_chunks": 39,
+    "retrieval_ms": 62.77745715384615,
+    "matching_ms": 1.4489521025641072,
+    "total_ms": 64.22640925641024,
+    "damping": 0.5,
+    "graph": "fin10k_v0",
+    "no_start_node_qids": [],
+    "skipped_qids": []
+  },
+  {
+    "config": "ppr",
+    "k": 10,
+    "n": 39,
+    "P@10": 0.13333333333333336,
+    "R@10": 0.37686202686202697,
+    "Hit@10": 0.5641025641025641,
+    "AllFacts@10": 0.3076923076923077,
+    "all_facts_from_fact_chunks": 39,
+    "retrieval_ms": 62.77745715384615,
+    "matching_ms": 1.4489521025641072,
+    "total_ms": 64.22640925641024,
+    "damping": 0.5,
+    "graph": "fin10k_v0",
+    "no_start_node_qids": [],
+    "skipped_qids": []
+  }
+]

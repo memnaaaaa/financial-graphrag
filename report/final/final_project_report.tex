@@ -1,0 +1,619 @@
+% CSC 8851 Deep Learning, Fall 2026 -- Final project report (CVPR 2026 author kit format).
+% Build: pdflatex, bibtex, pdflatex, pdflatex. Needs cvpr.sty, ieeenat_fullname.bst, refs.bib and figures/.
+% Every number below is taken from the READMEs and result files of the repository (Dec 1, 2026 state).
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[pagenumbers]{cvpr}
+
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{*****}
+\def\confName{CVPR}
+\def\confYear{2026}
+
+\title{Query-Conditioned GNN Retrieval for Financial GraphRAG\\
+{\large Final Project Report, CSC 8851 Deep Learning, Fall 2026}}
+
+\author{
+Mohini Tiwari\\
+Georgia State University\\
+{\tt\small [mtiwari3@student.gsu.edu]}
+\and
+Mahua Mahua\\
+Georgia State University\\
+{\tt\small [mahua1@student.gsu.edu]}
+\and
+Rida Hameed Syeda\\
+Georgia State University\\
+{\tt\small [rsyeda3@student.gsu.edu]}
+}
+
+\begin{document}
+\maketitle
+
+% =====================================================================================
+\begin{abstract}
+Questions about a company's annual report often need facts that sit pages apart. We ask whether a
+pretrained graph retriever, G-reasoner, fine-tuned on a knowledge graph built from SEC Form~10-K
+filings, retrieves this connected evidence better than vector retrieval-augmented generation (RAG)
+and a fixed graph walk. We build a graph for Johnson \& Johnson, Apple and Microsoft (6 filings, 1,855
+text chunks) in which every reported number is a node tied to its filing, section, chunk and XBRL tag,
+extend it with 382 relation edges extracted from the prose by an LLM, and evaluate on 39 hand-checked
+questions. Fine-tuning on 1,838 synthetic question--subgraph pairs lifts G-reasoner's Hit@5 from 0.15
+to 0.59, but vector RAG with reranking (0.79) and Personalized PageRank (0.69) stay ahead overall. The
+graph methods win on single-fact and cross-company questions and lose on facts written only in prose.
+Because the two kinds of retriever fail on different questions, merging them gives the best answers:
+77\% correct against 69\% for vector RAG and 51\% for the graph alone. Almost every wrong answer, in
+every system, is a retrieval failure rather than a hallucination.
+\end{abstract}
+
+% =====================================================================================
+\section{Introduction}
+\label{sec:intro}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.55\textwidth]{figures/schema_figure.pdf}
+  \caption{Graph schema, shown with the nodes of the DARZALEX question. Blue: entity nodes; orange:
+  an attribute (Value) node; green: the document layer of text chunks. Solid edges come from rules over
+  Exhibit~21 and the inline XBRL tags (\texttt{fin10k\_v0}); dashed edges are extracted from the prose
+  by an LLM and exist only in \texttt{fin10k\_v1}. \texttt{is\_mentioned\_in} links an entity or Value
+  to every chunk that contains it, so any retrieved node leads back to a passage.}
+  \label{fig:schema}
+\end{figure*}
+We set out to answer questions over 10-K annual reports that no single passage answers, such as
+\emph{``Which Johnson \& Johnson segment sells the drug licensed from Genmab, and what were that
+segment's sales in fiscal 2025?''} The answer chains a licensing paragraph in Item~1 (DARZALEX is
+licensed from Genmab~A/S), the franchise structure (DARZALEX $\rightarrow$ Oncology $\rightarrow$
+Innovative Medicine) and a sales table (\$60,401 million). RAG~\cite{lewis2020rag} with dense
+retrieval~\cite{karpukhin2020dpr} ranks chunks by similarity to the question, so it returns passages
+that are on topic but not linked. Graph-based RAG retrieves connected entities, but usually by fixed
+rules; G-reasoner~\cite{luo2026greasoner}, a 34M-parameter graph foundation model, scores every node
+conditioned on the question and can be fine-tuned, but has not been tested on financial filings. We ask: \textbf{RQ1} does G-reasoner, zero-shot and fine-tuned, beat vector RAG and
+a fixed walk (Personalized PageRank), and on which question types? \textbf{RQ2} does it matter how the
+graph is built? \textbf{RQ3} can each number in an answer be traced to its source, and where do errors
+start? We contribute a 10-K graph in which every number is a node tied to its exact source, a layer-by-layer
+study of a GNN retriever on it, and an answer step that cites chunk and number ids, with an error
+analysis by pipeline stage.
+
+Stated simply, we converted the annual reports of three companies into a structured map that records
+which company owns which subsidiary, which segment sells which product, and which reported figure
+belongs to which product and year. We then trained a neural network to follow this map to the
+relevant pages. Training improved retrieval substantially; however, conventional text search still
+retrieves more evidence overall, because many facts appear only in prose and are therefore absent
+from the map. The two methods fail on different questions, so combining them answers the most
+questions correctly. When the system is wrong, it usually declines to answer rather than inventing a
+figure.
+
+% =====================================================================================
+\section{Related Work}
+\label{sec:related}
+\textbf{Dense retrieval} embeds questions and passages with a bi-encoder~\cite{karpukhin2020dpr,xiao2023cpack},
+optionally reranked by a cross-encoder~\cite{nogueira2019monobert}; chunks are treated independently.
+\textbf{Graph-based RAG} adds structure: GraphRAG~\cite{edge2024graphrag} answers from community
+summaries, LightRAG~\cite{guo2025lightrag} retrieves at entity and theme level, and
+HippoRAG~\cite{gutierrez2024hipporag,gutierrez2025hipporag2} runs Personalized
+PageRank~\cite{haveliwala2002topic} from the question's entities over an OpenIE graph. Their traversal
+is fixed, not learned. \textbf{Learned graph retrievers} train a GNN: G-Retriever~\cite{he2024gretriever}
+passes a pruned subgraph to an LLM, GNN-RAG~\cite{mavromatis2025gnnrag} verbalizes GNN-found paths,
+GFM-RAG~\cite{luo2025gfmrag} pre-trains a query-dependent GNN that transfers across datasets, and
+G-reasoner~\cite{luo2026greasoner} trains a foundation model on query-conditioned message
+passing~\cite{zhu2021nbfnet,galkin2024ultra} over a layered graph, evaluated on general multi-hop,
+novel, medical and computer-science corpora but not on filings. \textbf{Financial QA} benchmarks show
+that numerical reasoning and finding evidence in full filings are hard~\cite{chen2021finqa,reddy2024docfinqa};
+with retrieval, GPT-4-Turbo answered incorrectly or refused 81\% of a FinanceBench
+sample~\cite{islam2023financebench}; HybridRAG~\cite{sarmah2024hybridrag} combines a graph with
+vector search. To our knowledge no prior work fine-tunes a query-conditioned GNN
+retriever on a graph built from the structure of 10-K filings.
+
+% =====================================================================================
+\section{Method}
+\label{sec:method}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.62\textwidth]{figures/fig_hop_case_v2_q10.pdf}
+  \caption{How G-reasoner hops on the DARZALEX question, zero-shot (left) and fine-tuned (right). Each
+  cell is a node's rank among nodes of its type after layer L0--L6 (1 = best, darker = higher; L6 is
+  the model output, which the readout matches exactly). Rows: the chain Genmab A/S $\rightarrow$
+  DARZALEX $\rightarrow$ Oncology $\rightarrow$ Innovative Medicine $\rightarrow$ the \$60,401M Value,
+  the six gold chunks and a distractor Value. ``(a\,/\,s)'': hops from Genmab~A/S and from the nearest
+  start node; J\&J, FY2025 and Revenue are also start nodes one hop from every gold chunk, so the chain
+  and this shortcut must be read separately.}
+  \label{fig:hop}
+\end{figure*}
+
+\subsection{Corpus and knowledge graph}
+\label{sec:graph}
+We use the two most recent 10-Ks (main document and Exhibit~21) of J\&J, Apple and Microsoft. Each is
+cleaned (one table row per line), split at the Item headings and packed into chunks of at most 350
+tokens with about 50 tokens of overlap, each starting with a header naming company, fiscal year,
+year-end date and section: 1,855 chunks, shared by every system. The graph uses G-reasoner's node types
+(\cref{fig:schema}). \textbf{Entities} are companies, 450 subsidiaries, 101 locations, 11 segments, 10
+business lines, 60 products, 22 metrics and 13 fiscal years. \textbf{Attributes}: each reported number
+is a \emph{Value} node (1,097), \eg ``DARZALEX (JNJ) revenue FY2025 = \$14,351 million'', linked to its
+subject, metric and year and recording the filing, section, chunk and XBRL fact where it is printed.
+\textbf{Documents} are the chunks. \texttt{fin10k\_v0} is built by rules from Exhibit~21 and 26 inline-XBRL
+concepts (3,622 nodes, 14,875 edges). \texttt{fin10k\_v1} adds relations from prose: Gemini
+(\texttt{gemini-3.5-flash-lite}) reads 623 text chunks of Items~1, 7 and~8 and returns triples of nine
+types with a supporting quote, kept only if the quote is in the chunk (985 kept, 41 dropped) and merged
+into existing nodes. This adds 382 edges and 219 nodes (3,841 nodes, 15,884 edges). 29 of 30 sampled
+rule-based edges are correct, and 18 of 30 LLM edges, about 71\% weighted by relation size
+(\cref{app:edges}).
+
+
+
+\subsection{Retrievers}
+\label{sec:retrievers}
+All graph retrievers start from the same start nodes $S_q$, found by a rule-based matcher (company
+aliases, organizations, fiscal and relative years, metric names).
+
+\textbf{G-reasoner} (\texttt{G-reasoner-34M}, gfmrag~2.0.0) is a query-conditioned
+NBFNet~\cite{zhu2021nbfnet} with $L{=}6$ layers of width 1,024. Let $\mathbf{x}_v$, $\mathbf{e}_q$ and
+$\mathbf{w}_r$ be the Qwen3-Embedding-0.6B~\cite{zhang2025qwen3emb} embeddings of node $v$, question $q$
+and relation $r$. Schematically,
+\begin{equation}
+  \mathbf{h}_v^{(0)} = \mathbb{1}[v \in S_q]\,\mathbf{e}_q,
+  \label{eq:init}
+\end{equation}
+\begin{equation}
+  \mathbf{h}_v^{(\ell+1)} = \mathbf{h}_v^{(\ell)} + \mathrm{LN}\Big(\phi\big(\mathbf{h}_v^{(\ell)},
+  \textstyle\sum_{(u,r,v)\in\mathcal{E}} \mathbf{h}_u^{(\ell)} \odot \mathbf{w}_r^{(\ell)}(q)\big)\Big),
+  \label{eq:mp}
+\end{equation}
+\begin{equation}
+  s^{(\ell)}(v \mid q) = \mathrm{MLP}\big([\mathbf{h}_v^{(\ell)};\,\mathbf{x}_v]\big),
+  \label{eq:score}
+\end{equation}
+with DistMult messages, sum aggregation, a residual shortcut and layer norm; node text features enter
+both input and readout. The top-$k$ documents by $s^{(L)}$ are retrieved. Each layer moves information
+one edge further from $S_q$, so applying the readout of \cref{eq:score} after every layer shows how the
+ranking forms hop by hop.
+
+\textbf{Fine-tuning.} Synthetic pairs are generated from graph paths with eight templates (lookup,
+change, hierarchy, share, compare, subsidiary, and two over LLM relations), each with start nodes and
+target documents $T_q$. J\&J and Apple give 1,838 training pairs; 377 involving Microsoft are held out
+for model selection, and pairs that ask for a number or relation in a golden answer are excluded
+(\cref{app:synthetic}). We keep G-reasoner's loss on documents $\mathcal{D}$,
+\begin{equation}
+  \mathcal{L} = 0.3\,\mathcal{L}_{\text{BCE}} + 0.7\,\mathcal{L}_{\text{ListCE}} + \mathcal{L}_{\text{MSE}},
+  \label{eq:loss}
+\end{equation}
+\begin{equation}
+  \mathcal{L}_{\text{ListCE}} = -\frac{1}{|T_q|}\sum_{v\in T_q}\log
+  \frac{\exp s(v\mid q)}{\sum_{d\in\mathcal{D}}\exp s(d\mid q)},
+  \label{eq:listce}
+\end{equation}
+where $\mathcal{L}_{\text{BCE}}$ uses self-adversarial negative weighting (temperature 0.2) and
+$\mathcal{L}_{\text{MSE}}$ is G-reasoner's distillation term. From the released checkpoint we train in
+float32 with AdamW (learning rate $10^{-4}$, batch 8, 10 epochs, about 50 minutes on a T4) and keep the
+epoch with the best document MRR on the Microsoft pairs (epoch 9, 0.948; \cref{app:training}).
+
+\textbf{Personalized PageRank (PPR)}, as in HippoRAG, runs on the same graph and start nodes with every
+edge undirected, $P_{uv} = 1/\deg(u)$ for neighbours and restart $\mathbf{r}$ uniform over $S_q$:
+\begin{equation}
+  \mathbf{p} = (1-\alpha)\,\mathbf{r} + \alpha\,P^{\top}\mathbf{p}, \qquad \alpha = 0.5.
+  \label{eq:ppr}
+\end{equation}
+Documents are ranked by $\mathbf{p}$. \textbf{Vector RAG} embeds chunks with \texttt{bge-small-en-v1.5}~\cite{xiao2023cpack} (or
+DistilBERT), searches by cosine similarity with FAISS and optionally reranks the top 20 with
+\texttt{ms-marco-MiniLM-L-6-v2}.
+
+\subsection{Answer step}
+\label{sec:answer}
+Every retriever's top-10 chunks go to the same generator (\texttt{gemini-3.5-flash-lite},
+temperature~0), which must cite a chunk id for every number. Graph retrievers also pass their
+retrieved Value nodes with short ids (\eg \texttt{[V-JNJ-0095]}) and up to 40 triples of the subgraph
+between retrieved nodes; a cited Value leads to its passage, filing and EDGAR link. We later added \emph{hybrid retrieval} (about five vector and five graph chunks,
+interleaved) and \emph{Values by rule} (the Values of the linked entities, metric and years).
+
+% =====================================================================================
+\section{Experiments}
+\label{sec:experiments}
+
+\textbf{Golden set.} 39 hand-checked questions: 9 single-fact, 6 relation (2-hop), 12 descriptive
+relation (answer in prose), 5 deep chains (3--5 hops), 4 cross-year and 3 cross-company. Each has gold
+chunks $G$, gold facts $F_q$ and, per fact $f$, the chunks $C_f$ stating it.
+\textbf{Metrics.} For the top-$k$ chunks $R_k$, $k\in\{5,10\}$, averaged over questions,
+\begin{equation}
+  \mathrm{P@}k = \frac{|R_k \cap G|}{k},\qquad \mathrm{R@}k = \frac{|R_k \cap G|}{|G|},
+  \label{eq:pr}
+\end{equation}
+\begin{equation}
+  \mathrm{Hit@}k = \mathbb{1}\big[R_k \cap G \neq \emptyset\big],
+  \label{eq:hit}
+\end{equation}
+\begin{equation}
+  \mathrm{AllFacts@}k = \mathbb{1}\big[\forall f\in F_q:\ R_k \cap C_f \neq \emptyset\big].
+  \label{eq:allfacts}
+\end{equation}
+AllFacts counts a multi-hop question only if no hop is missing. An LLM judge labels each answer correct,
+hallucinated or missing; the \emph{unsupported-number rate} is the share of numbers in answers found in
+none of the cited chunks; \emph{citation accuracy} is the share of numeric claims whose cited chunks hold
+the number in the right filing; each wrong answer is tagged with its first failed stage (graph, entity
+linking, retrieval, generation).
+
+\subsection{RQ1: retrieval}
+\label{sec:rq1}
+\Cref{tab:retrieval} compares the retrievers. Fine-tuning lifts G-reasoner's Hit@5 from 0.15 to 0.59
+(on held-out relation questions, from 0.56 to 0.89) and gives the best P@5 (0.28), but vector RAG with
+reranking (0.79) and PPR (0.69) stay ahead. The graph methods win where the question names its
+entities: on single-fact and cross-company questions both reach Hit@10 1.00; fine-tuned G-reasoner finds
+every fact for all three cross-company questions, vector RAG for none at $k{=}5$. They lose on
+descriptive relations and cross-year questions (fine-tuned: 0 of 4), whose topic (headcount, patents,
+a lawsuit) is not a node, so the walk starts only from company and year hubs. On relation questions the
+graph finds one side of the chain, not both (fine-tuned Hit@10 1.00, AllFacts@10 0.17).
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{1.6pt}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{@{}lr ccccc@{}}
+    \toprule
+    Type & $n$ & Vector & +rerank & G-r ZS & G-r FT & PPR \\
+    \midrule
+    Single fact     & 9  & .78/.78 & .89/.89 & .11/.11 & \textbf{1.00}/\textbf{1.00} & \textbf{1.00}/\textbf{1.00} \\
+    Relation        & 6  & \textbf{.83}/\textbf{.33} & .67/.17 & .00/.00 & .67/.00 & \textbf{.83}/.00 \\
+    Rel., descr.    & 12 & .75/\textbf{.75} & \textbf{.83}/\textbf{.75} & .08/.08 & .33/.33 & .42/.33 \\
+    Deep chain      & 5  & .80/\textbf{.20} & \textbf{1.00}/\textbf{.20} & .60/.00 & .60/\textbf{.20} & .80/.00 \\
+    Cross-year      & 4  & \textbf{.50}/.00 & \textbf{.50}/\textbf{.25} & .25/\textbf{.25} & .00/.00 & .25/\textbf{.25} \\
+    Cross-company   & 3  & .67/.00 & .67/.00 & .00/.00 & \textbf{1.00}/\textbf{1.00} & \textbf{1.00}/.00 \\
+    \midrule
+    All, $k{=}5$    & 39 & .74/.49 & \textbf{.79}/\textbf{.51} & .15/.08 & .59/.44 & .69/.36 \\
+    All, $k{=}10$   & 39 & \textbf{.85}/.56 & .82/\textbf{.64} & .28/.13 & .69/.49 & .72/.44 \\
+    All, P@5/R@10   & 39 & .22/.56 & .24/\textbf{.63} & .04/.12 & \textbf{.28}/.55 & .22/.52 \\
+    \bottomrule
+  \end{tabular}}
+  \caption{Retrieval on the 39 golden questions (graph systems on \texttt{fin10k\_v1}). Cells are
+  Hit@$k$\,/\,AllFacts@$k$ with $k{=}5$ unless the row says otherwise; best per row in bold.
+  G-r ZS/FT: G-reasoner zero-shot/fine-tuned. One question moves an overall score by 0.03.
+  $k{=}10$ by type: \cref{tab:retrieval10}.}
+  \label{tab:retrieval}
+\end{table}
+
+\textbf{How G-reasoner hops.} \Cref{fig:hop} follows the DARZALEX question through the six layers. The
+signal moves about one hop per layer: DARZALEX rises at layers 2--3, the segment at layers 4--5. After
+fine-tuning the gold chunks stay near the top at the output (segment earnings at rank 2 against 209
+zero-shot; the licence chunk at rank 7), while the zero-shot model drops the sales note from rank 5 to
+26 at the last layer. The Value holding the answer never ranks high (about 600--1,000 among Values), so
+retrieved Values are not used as evidence on their own (all 39 questions: \cref{fig:layers}).
+
+
+
+\subsection{RQ2: graph construction}
+\label{sec:rq2}
+\Cref{tab:graphs} (\cref{app:tables}) varies only the graph. \textbf{The LLM relations (v0 vs v1) help every system}: at
+Hit@10 zero-shot goes from 0.18 to 0.28, fine-tuned from 0.54 to 0.69 (6 questions gained, none lost)
+and PPR from 0.56 to 0.72 (7 gained, 1 lost), mostly on relation questions, because on 13 questions the
+matcher now finds a start node that v0 lacks (\eg Genmab~A/S, OpenAI, Azure). \textbf{G-reasoner's own
+graph}, built by gfmrag's OpenIE pipeline from the same chunks, has no Value nodes. Zero-shot G-reasoner does better on it
+(Hit@5 0.36 vs 0.15), the kind of graph it was pretrained on, but our graph with fine-tuning is best
+(0.59). The graphs fail on opposite questions: the OpenIE graph scores AllFacts@5 0.00 on single-fact
+and cross-company questions, where ours scores 1.00, and 0.42 on descriptive relations against our 0.33.
+
+
+
+\subsection{RQ3: answers, traceability and errors}
+\label{sec:rq3}
+\Cref{tab:answers} scores every system with the same generator, rules and judge. \textbf{Retrieval
+causes almost every wrong answer}: 92\% for vector RAG and 94--100\% for the graph retrievers; when
+facts are missing the generator declines rather than guesses (hallucination 0--3\%). \textbf{Hybrid retrieval is best} at 77\%: every
+needed fact is in its 10 chunks for 29 questions, against 25 for vector RAG and 19 for the graph alone;
+it answers five questions vector RAG misses and loses two. With PPR instead of the fine-tuned model the
+hybrid only matches vector RAG (69\%). \textbf{Values by rule} leave the hybrid's verdicts unchanged but
+make 12 answers cite a Value, 90\% of them stating its number. Some facts (employee counts, remaining
+performance obligations) are not in the graph at all.
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.8pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    System & Corr. & Hall. & Miss. & Unsup. & Cit. & Ret./Gen. \\
+    \midrule
+    Vector RAG (+rerank)    & 69 & 0 & 31 & 23 & 86 & 11/1 \\
+    G-reasoner zero-shot    & 15 & 0 & 85 & 0  & 100 & 31/2 \\
+    G-reasoner fine-tuned   & 51 & 3 & 46 & 8  & 84 & 18/1 \\
+    PPR                     & 51 & 3 & 46 & 6  & 92 & 19/0 \\
+    \textbf{Hybrid (vector + FT)} & \textbf{77} & 3 & 21 & 8 & 89 & 8/1 \\
+    Hybrid (vector + PPR), rule & 69 & 0 & 31 & 5 & 93 & 12/0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Answers on the 39 questions ($k{=}10$). Corr./Hall./Miss.: \% judged correct, hallucinated,
+  missing. Unsup.: \% of numbers in answers absent from the cited chunks. Cit.: citation accuracy (\%).
+  Ret./Gen.: wrong answers failing first at retrieval/generation. The hybrid was designed after
+  seeing these failures; 77\% vs 69\% is 3 questions. All runs: \cref{tab:answers_all}.}
+  \label{tab:answers}
+\end{table}
+
+% =====================================================================================
+\section{Conclusion}
+\label{sec:conclusions}
+Fine-tuning substantially improves G-reasoner: it goes from finding the right filing but not the passage (Hit@5 0.15) to
+matching or beating every baseline on single-fact and cross-company questions, and it follows the DARZALEX
+chain about one hop per layer. It does not beat a fixed PageRank walk on answer
+accuracy and stays behind reranked vector search overall. The main limit is the graph, not the model:
+facts written only in prose, or described rather than named, have no node. The LLM relations close part
+of this gap, but \texttt{competes\_with}, \texttt{partners\_with} and \texttt{subsidiary\_of} were wrong
+in all 9 sampled edges, mainly from lawsuit text, and gfmrag's OpenIE graph captures prose facts while
+losing the numbers. Combining vector and graph retrieval works best. All of this rests on 39 questions over three companies, with the
+improvements chosen after seeing them; next come a larger held-out question set and graph-stage
+error tagging.
+
+% =====================================================================================
+\clearpage
+\section*{Peer Evaluation}
+Fill up with your description of members contributions and scores out of 20 below table. Scores are in
+\cref{tab:peer}.
+
+\begin{table}[h]
+  \centering
+  \small
+  \begin{tabular}{|l|c|}
+    \hline
+    Mohini Tiwari & \underline{\hspace{2em}} / 20 \\
+    Mahua Mahua & \underline{\hspace{2em}} / 20 \\
+    Myself (Rida Hameed Syeda) & \underline{\hspace{2em}} / 20 \\
+    \hline
+  \end{tabular}
+  \caption{Self-peer evaluation.}
+  \label{tab:peer}
+\end{table}
+
+{
+  \small
+  \bibliographystyle{ieeenat_fullname}
+  \bibliography{refs}
+}
+
+% =====================================================================================
+\clearpage
+\appendix
+{\small Code: \url{https://github.com/memnaaaaa/financial-graphrag}.} The demo page (``Follow the Number''), which traces each cited number back to its filing, is at
+\url{https://memnaaaaa.github.io/financial-graphrag/demo/}.
+
+\section{Fine-tuning and the per-layer readout}
+\label{app:training}
+
+\Cref{fig:training} shows the fine-tuning run. The total loss falls from 2.05 after epoch 1 to 1.23 after epoch 10, mostly through the ListCE and BCE terms; the distillation term stays at 0.45. On the held-out
+Microsoft pairs, document MRR rises from 0.80 after epoch 1 to 0.948 at epoch 9, the epoch kept.
+\Cref{fig:layers} repeats the per-layer readout of \cref{eq:score} over all 39 golden questions:
+the median rank of the best gold chunk improves with every layer and ends at 2 for the fine-tuned
+model against 42 zero-shot. \Cref{fig:generalization} checks whether the gain is memorization. Hit@10
+rises from 0.38 to 0.69 on the 13 Microsoft questions (a company never trained on), from 0.30 to 0.48
+on the 23 questions none of whose gold chunks was a training target, and from 0.67 to 1.00 on the
+held-back relation facts; the largest gain (0.25 to 1.00) is on the 16 questions where some gold
+chunk was a training target, so part of the improvement comes from documents seen in training.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig1_training_curves.png}
+  \caption{Fine-tuning G-reasoner-34M on 1,838 J\&J and Apple synthetic pairs. Left: mean training
+  loss per epoch, total and per term with its weight (\cref{eq:loss}). Right: validation MRR, Hits@1
+  and Hits@10 of document retrieval on the held-out Microsoft pairs; the dashed line marks the kept
+  epoch 9 (MRR 0.948).}
+  \label{fig:training}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig3_layers.png}
+  \caption{Per-layer readout over the 39 golden questions, zero-shot (grey) and fine-tuned (blue). Left:
+  median rank of the best gold chunk after each layer (log scale, 1 = top). Right: number of questions
+  with a gold chunk in the top 5 after each layer; the final values (23 and 6 of 39) equal the Hit@5
+  of 0.59 and 0.15 in \cref{tab:retrieval}.}
+  \label{fig:layers}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig4_generalization.png}
+  \caption{Is the fine-tuning gain memorization? Hit@10 of zero-shot (grey) and fine-tuned (blue)
+  G-reasoner on groups of golden questions: all 39; the 13 Microsoft questions (held out from
+  training); the 23 with no gold chunk among the training targets; the 16 with at least one; and the 9
+  \texttt{relation\_dev} questions on held-back relation edges.}
+  \label{fig:generalization}
+\end{figure}
+
+\section{Synthetic training data}
+\label{app:synthetic}
+\Cref{tab:synthetic} lists the templates. Answers are computed from the graph's Values. Three relation
+pairs that mixed a held-out \texttt{relation\_dev} edge with training edges were dropped, so the four
+splits hold 2,341 of the 2,344 generated pairs.
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}llr@{}}
+    \toprule
+    Template & Gold path & Pairs \\
+    \midrule
+    lookup         & subject $\rightarrow$ Value $\rightarrow$ chunk & 600 \\
+    change         & same subject and metric, two consecutive years & 600 \\
+    hierarchy      & segment/business line $\rightarrow$ product $\rightarrow$ Value & 171 \\
+    share          & product or segment revenue / company revenue & 266 \\
+    compare        & same metric, two companies, same year & 164 \\
+    subsidiary     & company $\rightarrow$ subsidiary $\rightarrow$ jurisdiction & 446 \\
+    relation       & one LLM-extracted relation & 82 \\
+    relation\_chain & two relations in a row & 15 \\
+    \midrule
+    \multicolumn{2}{@{}l}{Train (J\&J, Apple)} & 1,838 \\
+    \multicolumn{2}{@{}l}{Test (anything involving Microsoft; epoch selection)} & 377 \\
+    \multicolumn{2}{@{}l}{\texttt{relation\_dev} (10 held-out relation edges)} & 9 \\
+    \multicolumn{2}{@{}l}{Golden overlap (excluded from everything)} & 117 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Synthetic question--subgraph pairs generated from \texttt{fin10k\_v1}.}
+  \label{tab:synthetic}
+\end{table}
+
+\section{Hand check of the LLM relation edges}
+\label{app:edges}
+We drew 30 LLM edges with a fixed seed, spread over all nine relations, and checked each against its
+passage (\cref{tab:edges}). 18 of 30 are correct (60\%); because the sample over-represents the small
+relations, weighting each relation by its size gives about 71\% (roughly $\pm$15 points). The errors
+are 7 wrong relations, 4 relations not stated in the passage and 1 name matched to the wrong node; 9
+of the 12 come from lawsuit passages, where the prompt offers no ``parties to the same lawsuit''
+relation, so co-defendants become \texttt{competes\_with} and co-plaintiffs \texttt{partners\_with}.
+\texttt{has\_product}, \texttt{acquired}, \texttt{licensed\_from} and \texttt{invests\_in} are
+reliable, so the DARZALEX licence chain and the acquisitions hold. In comparison, 29 of 30 rule-based
+edges of \texttt{fin10k\_v0} were correct; the one error was a place name matched inside a court name.
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Relation & Checked & Correct & Edges in v1 \\
+    \midrule
+    \texttt{has\_product}   & 12 & 10 & 276 \\
+    \texttt{competes\_with} & 4  & 0  & 29 \\
+    \texttt{acquired}       & 3  & 3  & 18 \\
+    \texttt{partners\_with} & 3  & 0  & 18 \\
+    \texttt{subsidiary\_of} & 2  & 0  & 15 \\
+    \texttt{licensed\_from} & 2  & 2  & 13 \\
+    \texttt{invests\_in}    & 2  & 2  & 8 \\
+    \texttt{supplies\_to}   & 1  & 1  & 3 \\
+    \texttt{manufactures}   & 1  & 0  & 2 \\
+    \midrule
+    Total                   & 30 & 18 & 382 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Hand check of 30 LLM-extracted edges of \texttt{fin10k\_v1}.}
+  \label{tab:edges}
+\end{table}
+
+\section{Additional results}
+\label{app:tables}
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    System & Graph & Hit@5 & AF@5 & Hit@10 & AF@10 & R@10 \\
+    \midrule
+    \multirow{3}{*}{G-r zero-shot} & v0  & .13 & .08 & .18 & .08 & .05 \\
+                                   & v1  & .15 & .08 & .28 & .13 & .12 \\
+                                   & own & .36 & .15 & .36 & .21 & .23 \\
+    \midrule
+    \multirow{3}{*}{G-r fine-tuned} & v0$^*$  & .49 & .33 & .54 & .36 & .42 \\
+                                    & v1      & \textbf{.59} & \textbf{.44} & .69 & \textbf{.49} & \textbf{.55} \\
+                                    & own$^*$ & .44 & .18 & .51 & .26 & .30 \\
+    \midrule
+    \multirow{2}{*}{PPR} & v0 & .56 & .28 & .56 & .31 & .38 \\
+                         & v1 & .69 & .36 & \textbf{.72} & .44 & .52 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Effect of the graph (39 questions). v0: rules only; v1: v0 + 382 LLM relation edges; own: the
+  OpenIE graph gfmrag builds from the same chunks (Gemini; 3,710 calls, \$2.36; 5,763 nodes, 58,507 edges,
+  2,431 relation names). AF: AllFacts. $^*$Fine-tuned on v1 and run on this
+  graph without retraining, so part of the drop is the change of graph; the zero-shot and PPR rows are
+  the clean comparisons.}
+  \label{tab:graphs}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}lr ccccc@{}}
+    \toprule
+    Type & $n$ & Vector & +rerank & G-r ZS & G-r FT & PPR \\
+    \midrule
+    Single fact     & 9  & 1.00/1.00 & .89/.89 & .33/.33 & 1.00/1.00 & 1.00/1.00 \\
+    Relation        & 6  & 1.00/.33 & .83/.50 & .17/.00 & 1.00/.17 & 1.00/.17 \\
+    Rel., descr.    & 12 & .83/.83 & .83/.83 & .17/.08 & .42/.42 & .42/.33 \\
+    Deep chain      & 5  & .80/.20 & 1.00/.40 & .60/.00 & .80/.20 & .80/.00 \\
+    Cross-year      & 4  & .50/.00 & .50/.25 & .50/.25 & .00/.00 & .25/.25 \\
+    Cross-company   & 3  & .67/.00 & .67/.33 & .00/.00 & 1.00/1.00 & 1.00/.67 \\
+    \midrule
+    All             & 39 & .85/.56 & .82/.64 & .28/.13 & .69/.49 & .72/.44 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Retrieval by question type at $k{=}10$: Hit@10\,/\,AllFacts@10 (same systems as
+  \cref{tab:retrieval}).}
+  \label{tab:retrieval10}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.4pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    System & Single & Rel. & Descr. & Deep & C-year & C-comp. \\
+    & (9) & (6) & (12) & (5) & (4) & (3) \\
+    \midrule
+    Vector RAG            & 100 & 67 & 83 & 40 & 50 & 0 \\
+    G-reasoner zero-shot  & 33  & 0  & 17 & 0  & 25 & 0 \\
+    G-reasoner fine-tuned & 100 & 33 & 42 & 40 & 0  & 67 \\
+    PPR                   & 100 & 17 & 33 & 60 & 25 & 67 \\
+    Hybrid (vector + FT)  & 100 & 50 & 83 & 80 & 50 & 67 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Answers judged correct (\%) by question type ($k{=}10$). With 3--12 questions per type, one
+  question moves a type's rate by 8--33 points.}
+  \label{tab:answers_type}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.2pt}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{@{}lccccccc@{}}
+    \toprule
+    System & Corr. & Hall. & Miss. & Unsup. & Cit. & V-cit. & Ret./Gen. \\
+    \midrule
+    Vector RAG (+rerank)       & 69 & 0 & 31 & 23 & 86 & -- & 11/1 \\
+    G-reasoner zero-shot       & 15 & 0 & 85 & 0  & 100 & 100 (1) & 31/2 \\
+    G-reasoner fine-tuned      & 51 & 3 & 46 & 8  & 84 & -- (0) & 18/1 \\
+    PPR                        & 51 & 3 & 46 & 6  & 92 & 100 (17) & 19/0 \\
+    FT, Values by rule         & 54 & 3 & 44 & 11 & 83 & 100 & 17/1 \\
+    PPR, Values by rule        & 51 & 8 & 41 & 15 & 79 & 96 & 18/1 \\
+    Hybrid (vector + FT)       & 77 & 3 & 21 & 8  & 89 & -- (1) & 8/1 \\
+    Hybrid (FT), Values by rule & 77 & 3 & 21 & 8 & 89 & 90 & 8/1 \\
+    Hybrid (vector + PPR), rule & 69 & 0 & 31 & 5 & 93 & 92 & 12/0 \\
+    \bottomrule
+  \end{tabular}}
+  \caption{All answer-step runs (39 questions, $k{=}10$; columns as in \cref{tab:answers}). V-cit.:
+  Value-cite accuracy, the \% of sentences citing a Value that state that Value's number (number of
+  Value citations in brackets where it is small). Alone, Values by rule add one correct answer for
+  fine-tuned G-reasoner (51\% to 54\%) and none for PPR, where extra numbers pushed two weak answers into
+  hallucinations (3\% to 8\%).}
+  \label{tab:answers_all}
+\end{table}
+
+\paragraph{Answers by type.}
+\Cref{tab:answers_type} splits the correct answers by question type: the hybrid raises deep chains from
+40\% (vector RAG) to 80\% and cross-company questions from 0\% to 67\%; \cref{tab:answers_all} lists every
+answer-step run.
+
+\paragraph{Vector-RAG configurations.}
+At $k{=}10$, bge-small answers 67\% correctly (3\% hallucinated), bge-small with reranking 69\% (3\%),
+DistilBERT 51\% and DistilBERT with reranking 64\%. The answer-step rerun of bge-small with reranking
+(\cref{tab:answers}) reproduces the baseline's 69.2\% correct with the same verdict on 38 of 39
+questions. A side experiment on the chunk header shows that the longer header (full company name,
+fiscal year and year-end date) lowers the share of wrong-year chunks in the top 10 from about 41\% to
+34\% and raises R@10 from 0.54 to 0.63 (bge-small with reranking).
+
+\paragraph{Questions that fail for every system.}
+Janssen Biotech's state of incorporation (a bare Exhibit~21 table row), STELARA, the Shockwave
+acquisition chain (3--4 facts) and two questions on employee counts in two years. Other graph misses come from
+facts that exist only in prose and that the question describes instead of naming, such as Genmab's
+patents, the Activision acquisition, the EU Digital Markets Act and the Epic litigation.
+
+\paragraph{Checks and earlier results.}
+Our PPR matches \texttt{networkx.pagerank} to within $2.4\times10^{-10}$, with the same top 10 on all
+39 questions. In the preliminary report (\texttt{fin10k\_v0}, 11 questions of an earlier golden set,
+not comparable), zero-shot Hit@5 was 0.18, and Gemini-chosen start nodes gave the same results.
+
+\end{document}

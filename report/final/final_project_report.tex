@@ -16,40 +16,26 @@
 \def\confName{CVPR}
 \def\confYear{2026}
 
-\title{Query-Conditioned GNN Retrieval for Financial GraphRAG\\
-{\large Final Project Report, CSC 8851 Deep Learning, Fall 2026}}
+\title{Query-Conditioned GNN Retrieval for Financial GraphRAG}
 
-\author{
-Mohini Tiwari\\
-Georgia State University\\
-{\tt\small [mtiwari3@student.gsu.edu]}
-\and
-Mahua Mahua\\
-Georgia State University\\
-{\tt\small [mahua1@student.gsu.edu]}
-\and
-Rida Hameed Syeda\\
-Georgia State University\\
-{\tt\small [rsyeda3@student.gsu.edu]}
-}
+% Author information restricted to two lines: names, then email addresses.
+\author{Mohini Tiwari \quad Mahua Mahua \quad Rida Hameed Syeda\\
+{\tt\small mtiwari3@student.gsu.edu \quad mahua1@student.gsu.edu \quad rsyeda3@student.gsu.edu}}
 
 \begin{document}
 \maketitle
 
 % =====================================================================================
 \begin{abstract}
-Questions about a company's annual report often need facts that sit pages apart. We ask whether a
-pretrained graph retriever, G-reasoner, fine-tuned on a knowledge graph built from SEC Form~10-K
-filings, retrieves this connected evidence better than vector retrieval-augmented generation (RAG)
-and a fixed graph walk. We build a graph for Johnson \& Johnson, Apple and Microsoft (6 filings, 1,855
-text chunks) in which every reported number is a node tied to its filing, section, chunk and XBRL tag,
-extend it with 382 relation edges extracted from the prose by an LLM, and evaluate on 39 hand-checked
-questions. Fine-tuning on 1,838 synthetic question--subgraph pairs lifts G-reasoner's Hit@5 from 0.15
-to 0.59, but vector RAG with reranking (0.79) and Personalized PageRank (0.69) stay ahead overall. The
-graph methods win on single-fact and cross-company questions and lose on facts written only in prose.
-Because the two kinds of retriever fail on different questions, merging them gives the best answers:
-77\% correct against 69\% for vector RAG and 51\% for the graph alone. Almost every wrong answer, in
-every system, is a retrieval failure rather than a hallucination.
+Answers to questions about a company's annual report often sit pages apart, which similarity-based
+text search handles poorly. We test whether a graph neural network that follows links in a knowledge
+graph of SEC 10-K filings finds this connected evidence better than standard text search
+(retrieval-augmented generation, RAG) and a fixed graph walk. Our graph covers six filings of three
+companies (1,855 text chunks) and stores every reported number as a node tied to its source; we
+evaluate on 39 hand-checked questions. Fine-tuning raises the graph model's Hit@5 (a relevant passage
+among the top five) from 0.15 to 0.59, yet reranked text search (0.79) stays ahead. The two fail on
+different questions, so combining them is best: 77\% of answers are correct, against 69\% for text
+search and 51\% for the graph alone. Nearly every wrong answer is a missed passage, not an invented figure.
 \end{abstract}
 
 % =====================================================================================
@@ -57,7 +43,7 @@ every system, is a retrieval failure rather than a hallucination.
 \label{sec:intro}
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.55\textwidth]{figures/schema_figure.pdf}
+  \includegraphics[width=0.92\textwidth]{figures/schema_figure.pdf}
   \caption{Graph schema, shown with the nodes of the DARZALEX question. Blue: entity nodes; orange:
   an attribute (Value) node; green: the document layer of text chunks. Solid edges come from rules over
   Exhibit~21 and the inline XBRL tags (\texttt{fin10k\_v0}); dashed edges are extracted from the prose
@@ -73,42 +59,42 @@ Innovative Medicine) and a sales table (\$60,401 million). RAG~\cite{lewis2020ra
 retrieval~\cite{karpukhin2020dpr} ranks chunks by similarity to the question, so it returns passages
 that are on topic but not linked. Graph-based RAG retrieves connected entities, but usually by fixed
 rules; G-reasoner~\cite{luo2026greasoner}, a 34M-parameter graph foundation model, scores every node
-conditioned on the question and can be fine-tuned, but has not been tested on financial filings. We ask: \textbf{RQ1} does G-reasoner, zero-shot and fine-tuned, beat vector RAG and
-a fixed walk (Personalized PageRank), and on which question types? \textbf{RQ2} does it matter how the
-graph is built? \textbf{RQ3} can each number in an answer be traced to its source, and where do errors
-start? We contribute a 10-K graph in which every number is a node tied to its exact source, a layer-by-layer
-study of a GNN retriever on it, and an answer step that cites chunk and number ids, with an error
-analysis by pipeline stage.
+conditioned on the question and can be fine-tuned, but has not been tested on financial filings.
 
-Stated simply, we converted the annual reports of three companies into a structured map that records
-which company owns which subsidiary, which segment sells which product, and which reported figure
-belongs to which product and year. We then trained a neural network to follow this map to the
-relevant pages. Training improved retrieval substantially; however, conventional text search still
-retrieves more evidence overall, because many facts appear only in prose and are therefore absent
-from the map. The two methods fail on different questions, so combining them answers the most
-questions correctly. When the system is wrong, it usually declines to answer rather than inventing a
-figure.
+\textbf{Our approach.} We turn the filings of three companies into a graph that records which company
+owns which subsidiary, which segment sells which product and which figure belongs to which product and
+year, fine-tune G-reasoner to follow it, and compare it with vector RAG and a fixed walk. We ask:
+\textbf{RQ1} does G-reasoner, zero-shot and fine-tuned, beat vector RAG and Personalized PageRank, and on
+which question types? \textbf{RQ2} does it matter how the graph is built? \textbf{RQ3} can each number in
+an answer be traced to its source, and where do errors start? We contribute a 10-K graph in which every
+number is a node tied to its exact source, a layer-by-layer study of a GNN retriever on it, and an
+answer step that cites chunk and number ids, with an error analysis by pipeline stage. Extra details are in the Appendix.
 
 % =====================================================================================
 \section{Related Work}
 \label{sec:related}
-\textbf{Dense retrieval} embeds questions and passages with a bi-encoder~\cite{karpukhin2020dpr,xiao2023cpack},
-optionally reranked by a cross-encoder~\cite{nogueira2019monobert}; chunks are treated independently.
-\textbf{Graph-based RAG} adds structure: GraphRAG~\cite{edge2024graphrag} answers from community
-summaries, LightRAG~\cite{guo2025lightrag} retrieves at entity and theme level, and
+The standard pipeline is \textbf{dense retrieval}: a bi-encoder embeds questions and
+passages~\cite{karpukhin2020dpr,xiao2023cpack} and a cross-encoder may rerank the best
+hits~\cite{nogueira2019monobert}. Each chunk is scored on its own, so a passage that is linked to the
+answer but shares few words with the question is missed; this is our baseline and the failure we
+target. \textbf{Graph-based RAG} adds links between chunks. GraphRAG~\cite{edge2024graphrag} answers
+from community summaries, LightRAG~\cite{guo2025lightrag} retrieves at entity and theme level, and
 HippoRAG~\cite{gutierrez2024hipporag,gutierrez2025hipporag2} runs Personalized
-PageRank~\cite{haveliwala2002topic} from the question's entities over an OpenIE graph. Their traversal
-is fixed, not learned. \textbf{Learned graph retrievers} train a GNN: G-Retriever~\cite{he2024gretriever}
+PageRank~\cite{haveliwala2002topic} from the question's entities. All use a fixed traversal that
+cannot adapt to the question, which is why we also run PageRank as a fixed-walk control.
+\textbf{Learned graph retrievers} replace the fixed rule with a GNN: G-Retriever~\cite{he2024gretriever}
 passes a pruned subgraph to an LLM, GNN-RAG~\cite{mavromatis2025gnnrag} verbalizes GNN-found paths,
 GFM-RAG~\cite{luo2025gfmrag} pre-trains a query-dependent GNN that transfers across datasets, and
-G-reasoner~\cite{luo2026greasoner} trains a foundation model on query-conditioned message
-passing~\cite{zhu2021nbfnet,galkin2024ultra} over a layered graph, evaluated on general multi-hop,
-novel, medical and computer-science corpora but not on filings. \textbf{Financial QA} benchmarks show
-that numerical reasoning and finding evidence in full filings are hard~\cite{chen2021finqa,reddy2024docfinqa};
-with retrieval, GPT-4-Turbo answered incorrectly or refused 81\% of a FinanceBench
-sample~\cite{islam2023financebench}; HybridRAG~\cite{sarmah2024hybridrag} combines a graph with
-vector search. To our knowledge no prior work fine-tunes a query-conditioned GNN
-retriever on a graph built from the structure of 10-K filings.
+G-reasoner~\cite{luo2026greasoner} extends this to a foundation model over a layered graph, using
+query-conditioned message passing~\cite{zhu2021nbfnet,galkin2024ultra}. We build on G-reasoner, but
+the original work evaluates it on general multi-hop, medical and computer-science corpora, with graphs
+extracted from text, whereas we fine-tune it on a graph built from the structure of the filings.
+\textbf{Financial QA} benchmarks show that numerical reasoning and finding evidence in full filings
+are hard~\cite{chen2021finqa,reddy2024docfinqa}: with retrieval, GPT-4-Turbo answered incorrectly or
+refused 81\% of a FinanceBench sample~\cite{islam2023financebench}. HybridRAG~\cite{sarmah2024hybridrag}
+combines graph and vector context for earnings calls; our hybrid instead merges the ranked chunks of
+a vector and a learned graph retriever, with every number traceable to its source. To our knowledge
+no prior work fine-tunes a query-conditioned GNN retriever on a graph built from 10-K filings.
 
 % =====================================================================================
 \section{Method}
@@ -198,9 +184,10 @@ edge undirected, $P_{uv} = 1/\deg(u)$ for neighbours and restart $\mathbf{r}$ un
   \mathbf{p} = (1-\alpha)\,\mathbf{r} + \alpha\,P^{\top}\mathbf{p}, \qquad \alpha = 0.5.
   \label{eq:ppr}
 \end{equation}
-Documents are ranked by $\mathbf{p}$. \textbf{Vector RAG} embeds chunks with \texttt{bge-small-en-v1.5}~\cite{xiao2023cpack} (or
-DistilBERT), searches by cosine similarity with FAISS and optionally reranks the top 20 with
-\texttt{ms-marco-MiniLM-L-6-v2}.
+Documents are ranked by $\mathbf{p}$. \textbf{Vector RAG} embeds each chunk with \texttt{bge-small-en-v1.5}~\cite{xiao2023cpack}, searches
+all 1,855 chunks by exact cosine similarity with FAISS, and reranks the top 20 with the cross-encoder
+\texttt{ms-marco-MiniLM-L-6-v2}; the top $k$ go to the answer step. A DistilBERT encoder and runs
+without reranking are in \cref{app:vector}.
 
 \subsection{Answer step}
 \label{sec:answer}
@@ -249,6 +236,11 @@ graph finds one side of the chain, not both (fine-tuned Hit@10 1.00, AllFacts@10
 
 \begin{table}[t]
   \centering
+  \caption{Retrieval on the 39 golden questions (graph systems on \texttt{fin10k\_v1}). Cells are
+  Hit@$k$\,/\,AllFacts@$k$ with $k{=}5$ unless the row says otherwise; best per row in bold.
+  G-r ZS/FT: G-reasoner zero-shot/fine-tuned. One question moves an overall score by 0.03.
+  $k{=}10$ by type: \cref{tab:retrieval10}.}
+  \label{tab:retrieval}
   \footnotesize
   \setlength{\tabcolsep}{1.6pt}
   \resizebox{\columnwidth}{!}{%
@@ -268,11 +260,6 @@ graph finds one side of the chain, not both (fine-tuned Hit@10 1.00, AllFacts@10
     All, P@5/R@10   & 39 & .22/.56 & .24/\textbf{.63} & .04/.12 & \textbf{.28}/.55 & .22/.52 \\
     \bottomrule
   \end{tabular}}
-  \caption{Retrieval on the 39 golden questions (graph systems on \texttt{fin10k\_v1}). Cells are
-  Hit@$k$\,/\,AllFacts@$k$ with $k{=}5$ unless the row says otherwise; best per row in bold.
-  G-r ZS/FT: G-reasoner zero-shot/fine-tuned. One question moves an overall score by 0.03.
-  $k{=}10$ by type: \cref{tab:retrieval10}.}
-  \label{tab:retrieval}
 \end{table}
 
 \textbf{How G-reasoner hops.} \Cref{fig:hop} follows the DARZALEX question through the six layers. The
@@ -301,7 +288,10 @@ and cross-company questions, where ours scores 1.00, and 0.42 on descriptive rel
 \label{sec:rq3}
 \Cref{tab:answers} scores every system with the same generator, rules and judge. \textbf{Retrieval
 causes almost every wrong answer}: 92\% for vector RAG and 94--100\% for the graph retrievers; when
-facts are missing the generator declines rather than guesses (hallucination 0--3\%). \textbf{Hybrid retrieval is best} at 77\%: every
+facts are missing the generator declines rather than guesses (hallucination 0--3\%). For vector RAG,
+15 of the 18 missing facts sit in a retrieved filing but in a different passage, and on cross-company
+questions one company fills the top 10 (all ten chunks for Apple versus J\&J net income were J\&J's;
+\cref{app:vector}). \textbf{Hybrid retrieval is best} at 77\%: every
 needed fact is in its 10 chunks for 29 questions, against 25 for vector RAG and 19 for the graph alone;
 it answers five questions vector RAG misses and loses two. With PPR instead of the fine-tuned model the
 hybrid only matches vector RAG (69\%). \textbf{Values by rule} leave the hybrid's verdicts unchanged but
@@ -310,6 +300,13 @@ performance obligations) are not in the graph at all.
 
 \begin{table}[t]
   \centering
+  \caption{Answers on the 39 questions ($k{=}10$). Corr./Hall./Miss.: \% judged correct, hallucinated,
+  missing. Unsup.: \% of numbers in answers absent from the cited chunks. Cit.: citation accuracy (\%).
+  Ret./Gen.: wrong answers failing first at retrieval/generation. The vector RAG row is the answer-step
+  rerun, so that every system shares one generation run; the original baseline run is in
+  \cref{tab:vector}. The hybrid was designed after seeing these failures; 77\% vs 69\% is 3
+  questions. All runs: \cref{tab:answers_all}.}
+  \label{tab:answers}
   \footnotesize
   \setlength{\tabcolsep}{2.8pt}
   \begin{tabular}{@{}lcccccc@{}}
@@ -324,11 +321,6 @@ performance obligations) are not in the graph at all.
     Hybrid (vector + PPR), rule & 69 & 0 & 31 & 5 & 93 & 12/0 \\
     \bottomrule
   \end{tabular}
-  \caption{Answers on the 39 questions ($k{=}10$). Corr./Hall./Miss.: \% judged correct, hallucinated,
-  missing. Unsup.: \% of numbers in answers absent from the cited chunks. Cit.: citation accuracy (\%).
-  Ret./Gen.: wrong answers failing first at retrieval/generation. The hybrid was designed after
-  seeing these failures; 77\% vs 69\% is 3 questions. All runs: \cref{tab:answers_all}.}
-  \label{tab:answers}
 \end{table}
 
 % =====================================================================================
@@ -353,6 +345,8 @@ Fill up with your description of members contributions and scores out of 20 belo
 
 \begin{table}[h]
   \centering
+  \caption{Self-peer evaluation.}
+  \label{tab:peer}
   \small
   \begin{tabular}{|l|c|}
     \hline
@@ -361,8 +355,6 @@ Fill up with your description of members contributions and scores out of 20 belo
     Myself (Rida Hameed Syeda) & \underline{\hspace{2em}} / 20 \\
     \hline
   \end{tabular}
-  \caption{Self-peer evaluation.}
-  \label{tab:peer}
 \end{table}
 
 {
@@ -374,8 +366,78 @@ Fill up with your description of members contributions and scores out of 20 belo
 % =====================================================================================
 \clearpage
 \appendix
+\section*{Appendix}
 {\small Code: \url{https://github.com/memnaaaaa/financial-graphrag}.} The demo page (``Follow the Number''), which traces each cited number back to its filing, is at
 \url{https://memnaaaaa.github.io/financial-graphrag/demo/}.
+
+\section{Hand check of the LLM relation edges}
+\label{app:edges}
+We drew 30 LLM edges with a fixed seed, spread over all nine relations, and checked each against its
+passage (\cref{tab:edges}). 18 of 30 are correct (60\%); because the sample over-represents the small
+relations, weighting each relation by its size gives about 71\% (roughly $\pm$15 points). The errors
+are 7 wrong relations, 4 relations not stated in the passage and 1 name matched to the wrong node; 9
+of the 12 come from lawsuit passages, where the prompt offers no ``parties to the same lawsuit''
+relation, so co-defendants become \texttt{competes\_with} and co-plaintiffs \texttt{partners\_with}.
+\texttt{has\_product}, \texttt{acquired}, \texttt{licensed\_from} and \texttt{invests\_in} are
+reliable, so the DARZALEX licence chain and the acquisitions hold. In comparison, 29 of 30 rule-based
+edges of \texttt{fin10k\_v0} were correct; the one error was a place name matched inside a court name.
+
+\begin{table}[h]
+  \centering
+  \caption{Hand check of 30 LLM-extracted edges of \texttt{fin10k\_v1}.}
+  \label{tab:edges}
+  \footnotesize
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Relation & Checked & Correct & Edges in v1 \\
+    \midrule
+    \texttt{has\_product}   & 12 & 10 & 276 \\
+    \texttt{competes\_with} & 4  & 0  & 29 \\
+    \texttt{acquired}       & 3  & 3  & 18 \\
+    \texttt{partners\_with} & 3  & 0  & 18 \\
+    \texttt{subsidiary\_of} & 2  & 0  & 15 \\
+    \texttt{licensed\_from} & 2  & 2  & 13 \\
+    \texttt{invests\_in}    & 2  & 2  & 8 \\
+    \texttt{supplies\_to}   & 1  & 1  & 3 \\
+    \texttt{manufactures}   & 1  & 0  & 2 \\
+    \midrule
+    Total                   & 30 & 18 & 382 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Synthetic training data}
+\label{app:synthetic}
+\Cref{tab:synthetic} lists the templates. Answers are computed from the graph's Values. Three relation
+pairs that mixed a held-out \texttt{relation\_dev} edge with training edges were dropped, so the four
+splits hold 2,341 of the 2,344 generated pairs.
+
+\begin{table}[h]
+  \centering
+  \caption{Synthetic question--subgraph pairs generated from \texttt{fin10k\_v1}.}
+  \label{tab:synthetic}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}llr@{}}
+    \toprule
+    Template & Gold path & Pairs \\
+    \midrule
+    lookup         & subject $\rightarrow$ Value $\rightarrow$ chunk & 600 \\
+    change         & same subject and metric, two consecutive years & 600 \\
+    hierarchy      & segment/business line $\rightarrow$ product $\rightarrow$ Value & 171 \\
+    share          & product or segment revenue / company revenue & 266 \\
+    compare        & same metric, two companies, same year & 164 \\
+    subsidiary     & company $\rightarrow$ subsidiary $\rightarrow$ jurisdiction & 446 \\
+    relation       & one LLM-extracted relation & 82 \\
+    relation\_chain & two relations in a row & 15 \\
+    \midrule
+    \multicolumn{2}{@{}l}{Train (J\&J, Apple)} & 1,838 \\
+    \multicolumn{2}{@{}l}{Test (anything involving Microsoft; epoch selection)} & 377 \\
+    \multicolumn{2}{@{}l}{\texttt{relation\_dev} (10 held-out relation edges)} & 9 \\
+    \multicolumn{2}{@{}l}{Golden overlap (excluded from everything)} & 117 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \section{Fine-tuning and the per-layer readout}
 \label{app:training}
@@ -420,80 +482,17 @@ chunk was a training target, so part of the improvement comes from documents see
   \label{fig:generalization}
 \end{figure}
 
-\section{Synthetic training data}
-\label{app:synthetic}
-\Cref{tab:synthetic} lists the templates. Answers are computed from the graph's Values. Three relation
-pairs that mixed a held-out \texttt{relation\_dev} edge with training edges were dropped, so the four
-splits hold 2,341 of the 2,344 generated pairs.
-
-\begin{table}[h]
-  \centering
-  \footnotesize
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabular}{@{}llr@{}}
-    \toprule
-    Template & Gold path & Pairs \\
-    \midrule
-    lookup         & subject $\rightarrow$ Value $\rightarrow$ chunk & 600 \\
-    change         & same subject and metric, two consecutive years & 600 \\
-    hierarchy      & segment/business line $\rightarrow$ product $\rightarrow$ Value & 171 \\
-    share          & product or segment revenue / company revenue & 266 \\
-    compare        & same metric, two companies, same year & 164 \\
-    subsidiary     & company $\rightarrow$ subsidiary $\rightarrow$ jurisdiction & 446 \\
-    relation       & one LLM-extracted relation & 82 \\
-    relation\_chain & two relations in a row & 15 \\
-    \midrule
-    \multicolumn{2}{@{}l}{Train (J\&J, Apple)} & 1,838 \\
-    \multicolumn{2}{@{}l}{Test (anything involving Microsoft; epoch selection)} & 377 \\
-    \multicolumn{2}{@{}l}{\texttt{relation\_dev} (10 held-out relation edges)} & 9 \\
-    \multicolumn{2}{@{}l}{Golden overlap (excluded from everything)} & 117 \\
-    \bottomrule
-  \end{tabular}
-  \caption{Synthetic question--subgraph pairs generated from \texttt{fin10k\_v1}.}
-  \label{tab:synthetic}
-\end{table}
-
-\section{Hand check of the LLM relation edges}
-\label{app:edges}
-We drew 30 LLM edges with a fixed seed, spread over all nine relations, and checked each against its
-passage (\cref{tab:edges}). 18 of 30 are correct (60\%); because the sample over-represents the small
-relations, weighting each relation by its size gives about 71\% (roughly $\pm$15 points). The errors
-are 7 wrong relations, 4 relations not stated in the passage and 1 name matched to the wrong node; 9
-of the 12 come from lawsuit passages, where the prompt offers no ``parties to the same lawsuit''
-relation, so co-defendants become \texttt{competes\_with} and co-plaintiffs \texttt{partners\_with}.
-\texttt{has\_product}, \texttt{acquired}, \texttt{licensed\_from} and \texttt{invests\_in} are
-reliable, so the DARZALEX licence chain and the acquisitions hold. In comparison, 29 of 30 rule-based
-edges of \texttt{fin10k\_v0} were correct; the one error was a place name matched inside a court name.
-
-\begin{table}[h]
-  \centering
-  \footnotesize
-  \begin{tabular}{@{}lrrr@{}}
-    \toprule
-    Relation & Checked & Correct & Edges in v1 \\
-    \midrule
-    \texttt{has\_product}   & 12 & 10 & 276 \\
-    \texttt{competes\_with} & 4  & 0  & 29 \\
-    \texttt{acquired}       & 3  & 3  & 18 \\
-    \texttt{partners\_with} & 3  & 0  & 18 \\
-    \texttt{subsidiary\_of} & 2  & 0  & 15 \\
-    \texttt{licensed\_from} & 2  & 2  & 13 \\
-    \texttt{invests\_in}    & 2  & 2  & 8 \\
-    \texttt{supplies\_to}   & 1  & 1  & 3 \\
-    \texttt{manufactures}   & 1  & 0  & 2 \\
-    \midrule
-    Total                   & 30 & 18 & 382 \\
-    \bottomrule
-  \end{tabular}
-  \caption{Hand check of 30 LLM-extracted edges of \texttt{fin10k\_v1}.}
-  \label{tab:edges}
-\end{table}
-
 \section{Additional results}
 \label{app:tables}
 
 \begin{table}[h]
   \centering
+  \caption{Effect of the graph (39 questions). v0: rules only; v1: v0 + 382 LLM relation edges; own: the
+  OpenIE graph gfmrag builds from the same chunks (Gemini; 3,710 calls, \$2.36; 5,763 nodes, 58,507 edges,
+  2,431 relation names). AF: AllFacts. $^*$Fine-tuned on v1 and run on this
+  graph without retraining, so part of the drop is the change of graph; the zero-shot and PPR rows are
+  the clean comparisons.}
+  \label{tab:graphs}
   \footnotesize
   \setlength{\tabcolsep}{3.5pt}
   \begin{tabular}{@{}llccccc@{}}
@@ -512,16 +511,13 @@ edges of \texttt{fin10k\_v0} were correct; the one error was a place name matche
                          & v1 & .69 & .36 & \textbf{.72} & .44 & .52 \\
     \bottomrule
   \end{tabular}
-  \caption{Effect of the graph (39 questions). v0: rules only; v1: v0 + 382 LLM relation edges; own: the
-  OpenIE graph gfmrag builds from the same chunks (Gemini; 3,710 calls, \$2.36; 5,763 nodes, 58,507 edges,
-  2,431 relation names). AF: AllFacts. $^*$Fine-tuned on v1 and run on this
-  graph without retraining, so part of the drop is the change of graph; the zero-shot and PPR rows are
-  the clean comparisons.}
-  \label{tab:graphs}
 \end{table}
 
 \begin{table}[h]
   \centering
+  \caption{Retrieval by question type at $k{=}10$: Hit@10\,/\,AllFacts@10 (same systems as
+  \cref{tab:retrieval}).}
+  \label{tab:retrieval10}
   \footnotesize
   \setlength{\tabcolsep}{2.6pt}
   \begin{tabular}{@{}lr ccccc@{}}
@@ -538,13 +534,13 @@ edges of \texttt{fin10k\_v0} were correct; the one error was a place name matche
     All             & 39 & .85/.56 & .82/.64 & .28/.13 & .69/.49 & .72/.44 \\
     \bottomrule
   \end{tabular}
-  \caption{Retrieval by question type at $k{=}10$: Hit@10\,/\,AllFacts@10 (same systems as
-  \cref{tab:retrieval}).}
-  \label{tab:retrieval10}
 \end{table}
 
 \begin{table}[h]
   \centering
+  \caption{Answers judged correct (\%) by question type ($k{=}10$). With 3--12 questions per type, one
+  question moves a type's rate by 8--33 points.}
+  \label{tab:answers_type}
   \footnotesize
   \setlength{\tabcolsep}{2.4pt}
   \begin{tabular}{@{}lcccccc@{}}
@@ -559,13 +555,16 @@ edges of \texttt{fin10k\_v0} were correct; the one error was a place name matche
     Hybrid (vector + FT)  & 100 & 50 & 83 & 80 & 50 & 67 \\
     \bottomrule
   \end{tabular}
-  \caption{Answers judged correct (\%) by question type ($k{=}10$). With 3--12 questions per type, one
-  question moves a type's rate by 8--33 points.}
-  \label{tab:answers_type}
 \end{table}
 
 \begin{table}[h]
   \centering
+  \caption{All answer-step runs (39 questions, $k{=}10$; columns as in \cref{tab:answers}). V-cit.:
+  Value-cite accuracy, the \% of sentences citing a Value that state that Value's number (number of
+  Value citations in brackets where it is small). Alone, Values by rule add one correct answer for
+  fine-tuned G-reasoner (51\% to 54\%) and none for PPR, where extra numbers pushed two weak answers into
+  hallucinations (3\% to 8\%).}
+  \label{tab:answers_all}
   \footnotesize
   \setlength{\tabcolsep}{2.2pt}
   \resizebox{\columnwidth}{!}{%
@@ -584,26 +583,12 @@ edges of \texttt{fin10k\_v0} were correct; the one error was a place name matche
     Hybrid (vector + PPR), rule & 69 & 0 & 31 & 5 & 93 & 92 & 12/0 \\
     \bottomrule
   \end{tabular}}
-  \caption{All answer-step runs (39 questions, $k{=}10$; columns as in \cref{tab:answers}). V-cit.:
-  Value-cite accuracy, the \% of sentences citing a Value that state that Value's number (number of
-  Value citations in brackets where it is small). Alone, Values by rule add one correct answer for
-  fine-tuned G-reasoner (51\% to 54\%) and none for PPR, where extra numbers pushed two weak answers into
-  hallucinations (3\% to 8\%).}
-  \label{tab:answers_all}
 \end{table}
 
 \paragraph{Answers by type.}
 \Cref{tab:answers_type} splits the correct answers by question type: the hybrid raises deep chains from
 40\% (vector RAG) to 80\% and cross-company questions from 0\% to 67\%; \cref{tab:answers_all} lists every
 answer-step run.
-
-\paragraph{Vector-RAG configurations.}
-At $k{=}10$, bge-small answers 67\% correctly (3\% hallucinated), bge-small with reranking 69\% (3\%),
-DistilBERT 51\% and DistilBERT with reranking 64\%. The answer-step rerun of bge-small with reranking
-(\cref{tab:answers}) reproduces the baseline's 69.2\% correct with the same verdict on 38 of 39
-questions. A side experiment on the chunk header shows that the longer header (full company name,
-fiscal year and year-end date) lowers the share of wrong-year chunks in the top 10 from about 41\% to
-34\% and raises R@10 from 0.54 to 0.63 (bge-small with reranking).
 
 \paragraph{Questions that fail for every system.}
 Janssen Biotech's state of incorporation (a bare Exhibit~21 table row), STELARA, the Shockwave
@@ -615,5 +600,70 @@ patents, the Activision acquisition, the EU Digital Markets Act and the Epic lit
 Our PPR matches \texttt{networkx.pagerank} to within $2.4\times10^{-10}$, with the same top 10 on all
 39 questions. In the preliminary report (\texttt{fin10k\_v0}, 11 questions of an earlier golden set,
 not comparable), zero-shot Hit@5 was 0.18, and Gemini-chosen start nodes gave the same results.
+
+\section{Vector RAG baseline in detail}
+\label{app:vector}
+\Cref{tab:vector} gives all eight vector RAG configurations (two encoders, with and without reranking,
+$k\in\{5,10\}$) on the 39 questions, with the same generator, prompt rules and judge as every other
+system. The configuration used in the main text is bge-small with reranking at $k{=}10$ (69.2\% correct,
+AllFacts 0.64). DistilBERT is weaker (51.3\% at $k{=}10$ without reranking), and reranking helps it more
+(to 64.1\%). Hallucination stays at 0--3\% everywhere, so the dominant failure is a refusal.
+
+\begin{table}[h]
+  \centering
+  \caption{Vector RAG baseline, all configurations (39 questions). Hit and AF: Hit@$k$ and AllFacts@$k$
+  from \cref{eq:hit,eq:allfacts}. Corr./Hall./Miss.: \% of answers judged correct, hallucinated, missing.
+  Unsup.: \% of numbers absent from the cited chunks; Cit.: citation accuracy (\%). Ret./Gen.: wrong
+  answers failing first at retrieval or generation. Rates rest on 18--30 numeric claims per row, so
+  differences of a few points are not meaningful.}
+  \label{tab:vector}
+  \footnotesize
+  \setlength{\tabcolsep}{2.4pt}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{@{}lc cc ccc cc c@{}}
+    \toprule
+    Encoder & $k$ & Hit & AF & Corr. & Hall. & Miss. & Unsup. & Cit. & Ret./Gen. \\
+    \midrule
+    bge-small            & 5  & .74 & .49 & 59.0 & 0.0 & 41.0 & 0.0  & 83.3 & 16/0 \\
+    bge-small            & 10 & .85 & .56 & 66.7 & 2.6 & 30.8 & 3.6  & 81.8 & 12/1 \\
+    bge-small + rerank   & 5  & .79 & .51 & 56.4 & 2.6 & 41.0 & 3.7  & 90.5 & 17/0 \\
+    \textbf{bge-small + rerank} & \textbf{10} & .82 & \textbf{.64} & \textbf{69.2} & 2.6 & 28.2 & 0.0 & 95.5 & 11/1 \\
+    DistilBERT           & 5  & .67 & .36 & 48.7 & 0.0 & 51.3 & 0.0  & 100.0 & 20/0 \\
+    DistilBERT           & 10 & .74 & .46 & 51.3 & 2.6 & 46.2 & 18.8 & 78.6 & 18/1 \\
+    DistilBERT + rerank  & 5  & .72 & .54 & 59.0 & 2.6 & 38.5 & 3.6  & 85.7 & 16/0 \\
+    DistilBERT + rerank  & 10 & .79 & .56 & 64.1 & 2.6 & 33.3 & 3.4  & 95.0 & 13/1 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\paragraph{Baseline run and answer-step rerun.}
+The answer-step rerun of bge-small with reranking (\cref{tab:answers}) uses the same retrieval, prompt,
+metric code and judge and reproduces 69.2\% correct, with the same verdict on 38 of 39 questions.
+Generation is repeated, so the answer-dependent figures move: hallucination 2.6\% $\rightarrow$ 0\%,
+unsupported numbers 0\% $\rightarrow$ 23\% (7 of 30 numbers) and citation accuracy 95.5\%
+$\rightarrow$ 86\% (18 of 21 claims). With counts this small we treat the traceability figures of both
+runs as indicative.
+
+\paragraph{Why vector RAG fails.}
+Over the 18 facts missing at $k{=}10$ (bge-small with reranking), 15 are in the right filing but in a
+passage that was not ranked in the top $k$, 3 are in the wrong company's filing and none in the wrong
+fiscal year. Examples are the Exhibit~21 row that gives Janssen Biotech's state (q11) and the
+Shockwave acquisition chain (q28): most likely the words of the question do not resemble the passage that
+holds the second or third fact. \emph{Cross-company} questions are swamped by one company: for Apple versus
+J\&J net income (q39) all ten retrieved chunks were J\&J's, and for q38 nine of ten. \emph{Cross-year}
+questions retrieve both years but not the sentence with the number: for Apple's headcount (q33) the
+top 10 held 4 chunks of FY2024 and 6 of FY2025 and neither headcount passage. Only one wrong answer is
+a generation error: for q37 both R\&D figures were retrieved and cited correctly, but the wrong
+company was named as the larger spender. At $k{=}10$ nine questions are wrong in all four
+configurations (q11, q23, q28, q29, q33, q34, q37, q38, q39) and 16 are right in all four, all
+single-fact or descriptive questions whose answer sits in one passage.
+
+\paragraph{Retrieval variants tried.}
+Filtering the search to the question's company and fiscal year before retrieval raises AllFacts@10 from
+56\% to 67\% (64\% to 74\% with reranking) but does not help cross-year or cross-company questions,
+because the search stays pooled over the allowed filings. Searching per filing and merging is untested.
+The longer chunk header (full company name, fiscal year and year-end date) lowers the share of
+wrong-year chunks in the top 10 from about 41\% to 34\% and raises R@10 from 0.54 to 0.63 (bge-small
+with reranking).
 
 \end{document}

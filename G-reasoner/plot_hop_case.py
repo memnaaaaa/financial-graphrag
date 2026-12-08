@@ -22,7 +22,7 @@ MAX_RANK = 2000  # colour scale ends here (more than the 1,855 document nodes)
 
 # What each gold chunk says, for row labels (checked against data/chunks/chunks.jsonl).
 CHUNK_NOTES = {
-    "JNJ_FY2025_ITEM1_0011": "DARZALEX licence from Genmab",
+    "JNJ_FY2025_ITEM1_0011": "DARZALEX license from Genmab",
     "JNJ_FY2025_ITEM1_0001": "Innovative Medicine covers Oncology",
     "JNJ_FY2025_ITEM7_0012": "IM sales by product: $60,401M",
     "JNJ_FY2025_ITEM7_0032": "segment earnings: IM $60,401M",

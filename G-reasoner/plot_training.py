@@ -25,8 +25,8 @@ REPO = os.path.dirname(HERE)
 FT, ZS, VEC = "#2a78d6", "#a3a29c", "#eb6834"      # fine-tuned, zero-shot, vector baseline
 LOSS = {"epoch_loss": ("Total", "#2a78d6"), "epoch_pcr_loss": ("ListCE (0.7)", "#eb6834"),
         "epoch_bce_loss": ("BCE (0.3)", "#1baf7a"), "epoch_mse_loss": ("Distillation MSE (1.0)", "#6250d6")}
-VAL = {"document_mrr": ("MRR", "#2a78d6"), "document_hits@1": ("Hits@1", "#eb6834"),
-       "document_hits@10": ("Hits@10", "#1baf7a")}
+VAL = {"document_mrr": ("MRR", "#2a78d6"), "document_hits@1": ("Hit@1", "#eb6834"),
+       "document_hits@10": ("Hit@10", "#1baf7a")}
 TEXT, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 plt.rcParams.update({

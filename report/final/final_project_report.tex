@@ -293,23 +293,21 @@ and cross-company questions, where ours scores 1.00, and 0.42 on descriptive rel
 \Cref{tab:answers} scores every system with the same generator, rules and judge. \textbf{Retrieval
 causes almost every wrong answer}: 92\% for vector RAG and 94--100\% for the graph retrievers; when
 facts are missing the generator declines rather than guesses (hallucination 0--3\%). For vector RAG,
-15 of the 18 missing facts sit in a retrieved filing but in a different passage, and on cross-company
-questions one company fills the top 10 (all ten chunks for Apple versus J\&J net income were J\&J's;
-\cref{app:vector}). \textbf{Hybrid retrieval is best} at 77\%: every
+15 of the 18 missing facts sit in a retrieved filing but in another passage, and on cross-company
+questions one company fills the top 10 (\cref{app:vector}). \textbf{Hybrid retrieval is best} at 77\%: every
 needed fact is in its 10 chunks for 29 questions, against 25 for vector RAG and 19 for the graph alone;
-it answers five questions vector RAG misses and loses two. With PPR instead of the fine-tuned model the
-hybrid only matches vector RAG (69\%). \textbf{Values by rule} leave the hybrid's verdicts unchanged but
-make 12 answers cite a Value, 90\% of them stating its number. Some facts (employee counts, remaining
-performance obligations) are not in the graph at all.
+it answers five questions vector RAG misses and loses two. With PPR, the hybrid only matches vector RAG (69\%). \textbf{Values by rule} leave the hybrid's verdicts unchanged but
+make 12 answers cite a Value, 90\% of them stating its number. Employee counts and remaining
+performance obligations have no graph node.
 
 \begin{table}[t]
   \centering
   \caption{Answers on the 39 questions ($k{=}10$). Corr./Hall./Miss.: \% judged correct, hallucinated,
-  missing. Unsup.: \% of numbers in answers absent from the cited chunks. Cit.: citation accuracy (\%).
-  Ret./Gen.: wrong answers failing first at retrieval/generation. The vector RAG row is the answer-step
-  rerun, so that every system shares one generation run; the original baseline run is in
-  \cref{tab:vector}. The hybrid was designed after seeing these failures; 77\% vs 69\% is 3
-  questions. All runs: \cref{tab:answers_all}.}
+  missing; Unsup.: \% of answer numbers absent from the cited chunks; Cit.: citation accuracy (\%);
+  Ret./Gen.: wrong answers failing first at retrieval/generation. Vector RAG is the answer-step rerun,
+  so all systems share one generation run (original run: \cref{tab:vector}; all runs:
+  \cref{tab:answers_all}). The hybrid was designed after seeing these failures; 77\% vs 69\% is 3
+  questions.}
   \label{tab:answers}
   \footnotesize
   \setlength{\tabcolsep}{2.8pt}
@@ -331,16 +329,17 @@ performance obligations) are not in the graph at all.
 % =====================================================================================
 \section{Conclusion}
 \label{sec:conclusions}
-Fine-tuning substantially improves G-reasoner: it raises Hit@5 from 0.15 to 0.59,
-matching or beating every baseline on single-fact and cross-company questions, and it follows the DARZALEX
-chain about one hop per layer. It does not beat a fixed PageRank walk on answer
-accuracy and stays behind reranked vector search overall. The main limit is the graph, not the model:
-facts written only in prose, or described rather than named, have no node. The LLM relations close part
-of this gap, but \texttt{competes\_with}, \texttt{partners\_with} and \texttt{subsidiary\_of} were wrong
-in all 9 sampled edges, mainly from lawsuit text, and gfmrag's OpenIE graph captures prose facts while
-losing the numbers. Combining vector and graph retrieval works best. All of this rests on 39 questions over three companies, with the
-improvements chosen after seeing them; next come a larger held-out question set and graph-stage
-error tagging.
+Fine-tuning clearly helps G-reasoner. The model moves from locating the right filing without the right
+passage (Hit@5 0.15) to matching or beating every baseline on single-fact and cross-company questions,
+and it passes the signal along the DARZALEX chain at roughly one hop per layer. Even so, it does not
+outperform a fixed PageRank walk on answer accuracy, and it remains behind reranked vector search
+overall. The graph, rather than the model, is the main bottleneck: facts that appear only in prose, or
+that a question describes instead of naming, have no node to start from. The LLM relations fill part of
+this gap, yet \texttt{competes\_with}, \texttt{partners\_with} and \texttt{subsidiary\_of} were wrong in
+all 9 sampled edges, mostly because of lawsuit text, and gfmrag's OpenIE graph keeps the prose facts
+but loses the numbers. Merging vector and graph retrieval gives the best results. These conclusions
+rest on only 39 questions over three companies, and the improvements were chosen after seeing the
+failures; next steps are a larger held-out question set and error tagging at the graph stage.
 
 % =====================================================================================
 \clearpage
@@ -350,8 +349,7 @@ Fill up with your description of members contributions and scores out of 20 belo
 
 \begin{table}[h]
   \centering
-  \caption{Self-peer evaluation: the score out of 20 that the submitting member gives each team member
-  (including themself) for their contribution to the project.}
+  \caption{Self-peer Evaluation}
   \label{tab:peer}
   \small
   \begin{tabular}{|l|c|}
